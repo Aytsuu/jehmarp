@@ -781,6 +781,22 @@
     @apply min-h-32 resize-y;
   }
 
+  .field-row__required {
+    margin-left: 0.15rem;
+    color: #dc2626;
+  }
+
+  .field-row__error {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #dc2626;
+  }
+
+  .field-row input[aria-invalid="true"],
+  .field-row select[aria-invalid="true"] {
+    border-color: #dc2626;
+  }
+
   .field-row--date {
     justify-items: start;
     width: fit-content;
@@ -5941,6 +5957,23 @@
     opacity: 0.45;
   }
 
+  .agent-order-products-modal__quantity-form:has(.field-row__error) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .agent-order-products-modal__quantity-form .field-row__error {
+    flex-basis: 100%;
+    max-width: 20rem;
+    margin-left: auto;
+    text-align: right;
+  }
+
+  .agent-order-products-modal__quantity-input:has(input[aria-invalid="true"]) {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 1px #dc2626;
+  }
+
   .agent-order-products-modal__quantity-value {
     color: #111827;
     font-size: 0.92rem;
@@ -5977,6 +6010,12 @@
     color: rgba(17, 24, 39, 0.58);
     font-size: 0.78rem;
     line-height: 1.4;
+  }
+
+  .agent-order-products-modal__meta.agent-order-distribution-status--over,
+  .agent-order-distribution-status--over {
+    color: #b45309;
+    font-weight: 600;
   }
 
   .agent-order-products-modal__item-actions .order-product-remove-form__button {

@@ -49,6 +49,7 @@ import {
   buildOrderDetailNavEntries,
   formatOrderCode,
 } from "@/lib/order-detail-nav";
+import { agentOrderCapacityForCustomerOrderItem } from "@/lib/agent-order-distribution";
 
 export const prerender = false;
 
@@ -370,6 +371,51 @@ const parentAgentOrder =
   order.parent_order_id && !order.converted_at
     ? await loadAdminAgentOrder(order.parent_order_id)
     : null;
+// Customer orders under an agent order ask before growing it (see agent-order-quantity-increase-confirm).
+const customerOrderStatus = order.order_status;
+const agentOrderIncreaseFormDataset = parentAgentOrder
+  ? {
+      "data-agent-order-code": formatOrderCode(parentAgentOrder.id),
+      "data-agent-order-increase-mode": customerOrderStatus === "pending" ? "approval" : "immediate",
+    }
+  : {};
+
+function agentOrderCapacityFor(productId: string, currentQuantity: number) {
+  return parentAgentOrder
+    ? agentOrderCapacityForCustomerOrderItem({
+        agentOrder: parentAgentOrder,
+        productId,
+        customerOrderStatus,
+        currentQuantity,
+      })
+    : null;
+}
+
+function agentOrderQuantityFormDataset(item: CustomerOrderItem) {
+  const capacity = agentOrderCapacityFor(item.product_id, item.partial_quantity);
+
+  return capacity
+    ? {
+        ...agentOrderIncreaseFormDataset,
+        "data-agent-order-total": capacity.totalQuantity,
+        "data-agent-order-distributed": capacity.distributedQuantity,
+        "data-agent-order-product-name": item.product?.name ?? "This product",
+        "data-agent-order-unit-label": item.product?.unit_label ?? "unit",
+      }
+    : {};
+}
+
+function agentOrderAddOptionDataset(productId: string) {
+  const capacity = agentOrderCapacityFor(productId, 0);
+
+  return capacity
+    ? {
+        "data-agent-order-total": capacity.totalQuantity,
+        "data-agent-order-distributed": capacity.distributedQuantity,
+      }
+    : {};
+}
+
 const orderNavigationSource = parentAgentOrder
   ? parentAgentOrder.customer_order.filter(isAdminOrderDetailNavOrder)
   : order.parent_order_id
@@ -902,6 +948,7 @@ const orderNavigationEntries = buildOrderDetailNavEntries({
                                         item,
                                         item.partial_quantity,
                                       )}
+                                      {...agentOrderQuantityFormDataset(item)}
                                     >
                                       <div class="agent-order-products-modal__line-controls">
                                         <strong
@@ -946,6 +993,12 @@ const orderNavigationEntries = buildOrderDetailNavEntries({
                                         type="hidden"
                                         name="orderItemId"
                                         value={item.id}
+                                      />
+                                      <input
+                                        type="hidden"
+                                        name="confirmQuantityIncrease"
+                                        value=""
+                                        data-confirm-quantity-increase
                                       />
                                       <button
                                         type="submit"
@@ -1031,9 +1084,16 @@ const orderNavigationEntries = buildOrderDetailNavEntries({
                       data-order-product-add-form
                       hidden
                       data-astro-reload
+                      {...agentOrderIncreaseFormDataset}
                     >
                       <input type="hidden" name="action" value="add-order-item" />
                       <input type="hidden" name="orderId" value={order.id} />
+                      <input
+                        type="hidden"
+                        name="confirmQuantityIncrease"
+                        value=""
+                        data-confirm-quantity-increase
+                      />
                       <div class="agent-order-products-modal__add-fields">
                         <label class="sr-only" for="customer-order-add-product-select">
                           Product
@@ -1051,6 +1111,8 @@ const orderNavigationEntries = buildOrderDetailNavEntries({
                               <option
                                 value={product.id}
                                 data-unit-label={product.unit_label}
+                                data-product-name={product.name}
+                                {...agentOrderAddOptionDataset(product.id)}
                               >
                                 {product.name} -{" "}
                                 {formatCurrency(customerProductUnitPrice(product))} /{" "}
@@ -1671,6 +1733,20 @@ const orderNavigationEntries = buildOrderDetailNavEntries({
               </label>
 
               <div class="payment-form__actions">
+                <div class="payment-form__balance" aria-live="polite">
+                  <p
+                    class="payment-form__balance-remaining"
+                    data-payment-remaining-balance
+                  >
+                    Remaining balance: {formatCurrency(paymentFormBalance)}
+                  </p>
+                  <p
+                    class="payment-form__balance-overpayment"
+                    data-payment-overpayment
+                    hidden
+                  >
+                  </p>
+                </div>
                 <button
                   type="submit"
                   class="primary-panel-button primary-panel-button--compact"
@@ -3775,8 +3851,37 @@ const orderNavigationEntries = buildOrderDetailNavEntries({
 
   .payment-form__actions {
     display: flex;
-    justify-content: flex-end;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
     margin-top: 1rem;
+  }
+
+  .payment-form__actions > button {
+    margin-left: auto;
+  }
+
+  .payment-form__balance {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .payment-form__balance p {
+    margin: 0;
+  }
+
+  .payment-form__balance-remaining {
+    color: #111827;
+    font-size: 0.95rem;
+    font-weight: 700;
+  }
+
+  .payment-form__balance-overpayment {
+    color: #b45309;
+    font-size: 0.82rem;
+    font-weight: 600;
   }
 
   .payment-list {

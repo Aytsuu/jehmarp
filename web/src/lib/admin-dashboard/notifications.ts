@@ -4,6 +4,10 @@ import {
   type AdminPaginatedResult,
   type AdminPaginationParams,
 } from "./pagination";
+import {
+  formatOrderItemQuantityChange,
+  orderQuantityChangeNotificationPrefix,
+} from "@/lib/order-item-quantity-history";
 import { fullName } from "./view";
 import { buildUnpaidOrderCheckNotifications } from "./unpaid-order-checks";
 
@@ -25,6 +29,7 @@ type AdminNotificationSource = Pick<
   | "contactInquiries"
   | "customers"
   | "readAdminNotificationIds"
+  | "orderItemQuantityChanges"
 >;
 
 export function getUnreadAdminResellerApplicationIds(
@@ -117,6 +122,24 @@ function buildAdminActionNotifications(
         isUnread: !inquiry.admin_read_at,
       });
     });
+
+  (data.orderItemQuantityChanges ?? []).forEach((change) => {
+    const id = `${orderQuantityChangeNotificationPrefix}${change.id}`;
+
+    notifications.push({
+      id,
+      type: "Order Update",
+      title: "Product quantity changed",
+      message: formatOrderItemQuantityChange(change),
+      date: change.changed_at,
+      link:
+        change.order_kind === "distribution"
+          ? `/admin/orders/agent/${change.order_id}`
+          : `/admin/orders/customer/${change.order_id}`,
+      severity: "info",
+      isUnread: !readNotificationIds.has(id),
+    });
+  });
 
   return sortNotificationsByDateDesc([
     ...notifications,

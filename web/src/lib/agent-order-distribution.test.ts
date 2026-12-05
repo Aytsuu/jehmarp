@@ -5,8 +5,12 @@ import {
   buildAgentOrderProductDistributions,
   buildDistributionCustomerOrderStatusCounts,
   canAttachCustomerToAgentOrder,
+  agentOrderCapacityForCustomerOrderItem,
+  buildAttachCustomerProductOptions,
   canDecreaseAgentOrderItemQuantity,
+  computeAgentOrderQuantityIncrease,
   formatAgentOrderDistributionStatus,
+  formatAgentOrderQuantityIncreaseConfirmation,
   getAgentOrderProductDistribution,
   minimumAgentOrderItemQuantity,
   sumPendingCustomerOrderAmount,
@@ -145,5 +149,139 @@ describe("agent-order-distribution", () => {
       partial: 1,
       paid: 1,
     });
+  });
+
+  it("increases the agent total only by the overflow a new customer needs", () => {
+    expect(computeAgentOrderQuantityIncrease({
+      totalQuantity: 5,
+      distributedQuantity: 0,
+      requestedQuantity: 6,
+    })).toEqual({ increase: 1, nextTotal: 6 });
+  });
+
+  it("increases the agent total by the added quantity when a linked customer edits upward", () => {
+    // Agent total 6, the edited customer currently holds all 6; others hold 0.
+    expect(computeAgentOrderQuantityIncrease({
+      totalQuantity: 6,
+      distributedQuantity: 0,
+      requestedQuantity: 7,
+    })).toEqual({ increase: 1, nextTotal: 7 });
+  });
+
+  it("needs no increase when the request fits the remaining quantity", () => {
+    expect(computeAgentOrderQuantityIncrease({
+      totalQuantity: 10,
+      distributedQuantity: 7,
+      requestedQuantity: 3,
+    })).toEqual({ increase: 0, nextTotal: 10 });
+  });
+
+  it("rounds fractional increases to three decimals", () => {
+    expect(computeAgentOrderQuantityIncrease({
+      totalQuantity: 0.3,
+      distributedQuantity: 0.1,
+      requestedQuantity: 0.25,
+    })).toEqual({ increase: 0.05, nextTotal: 0.35 });
+  });
+
+  it("asks to increase the agent order and warns that commission is recalculated", () => {
+    expect(formatAgentOrderQuantityIncreaseConfirmation({
+      orderCode: "Order-7FB1C7",
+      increases: [
+        { productName: "pork", unitLabel: "kg", increase: 3, fromQuantity: 11, toQuantity: 14 },
+      ],
+      awaitsApproval: false,
+    })).toBe([
+      "pork needs 3 kg more than remains on Order-7FB1C7. The agent order will increase from 11 kg to 14 kg.",
+      "The agent order commission will be recalculated for the new quantity, replacing any manual commission.",
+      "Increase the agent order and continue?",
+    ].join("\n\n"));
+  });
+
+  it("tells agents the increase applies once an admin approves, one line per product", () => {
+    expect(formatAgentOrderQuantityIncreaseConfirmation({
+      orderCode: "Order-7FB1C7",
+      increases: [
+        { productName: "pork", unitLabel: "kg", increase: 3, fromQuantity: 11, toQuantity: 14 },
+        { productName: "liempo", unitLabel: "kg", increase: 2, fromQuantity: 0, toQuantity: 2 },
+      ],
+      awaitsApproval: true,
+    })).toBe([
+      "pork needs 3 kg more than remains on Order-7FB1C7. The agent order will increase from 11 kg to 14 kg once an admin approves this customer order.\nliempo needs 2 kg more than remains on Order-7FB1C7. The agent order will increase from 0 kg to 2 kg once an admin approves this customer order.",
+      "The agent order commission will be recalculated for the new quantity, replacing any manual commission.",
+      "Increase the agent order and continue?",
+    ].join("\n\n"));
+  });
+
+  it("exposes each product's agent total for attach-customer overflow checks", () => {
+    expect(buildAttachCustomerProductOptions({
+      agentOrder,
+      products: [
+        { id: "product-a", name: "pork", unit_label: "kg", default_price: 300 },
+      ],
+    })).toEqual([
+      {
+        id: "product-a",
+        name: "pork",
+        unitLabel: "kg",
+        defaultPrice: 300,
+        remainingQuantity: 3,
+        totalQuantity: 10,
+      },
+    ]);
+  });
+
+  it("leaves the agent order total empty for products the agent order does not carry yet", () => {
+    expect(buildAttachCustomerProductOptions({
+      agentOrder,
+      products: [
+        { id: "product-c", name: "beef", unit_label: "kg", default_price: 400 },
+      ],
+    })).toEqual([
+      {
+        id: "product-c",
+        name: "beef",
+        unitLabel: "kg",
+        defaultPrice: 400,
+        remainingQuantity: 0,
+        totalQuantity: null,
+      },
+    ]);
+  });
+
+  it("flags over-distributed products instead of calling them fully distributed", () => {
+    expect(formatAgentOrderDistributionStatus({
+      remainingQuantity: 0,
+      unitLabel: "kg",
+      totalQuantity: 10,
+      approvedDistributedQuantity: 11,
+    })).toBe("Over-distributed by 1 kg");
+  });
+
+  it("excludes an approved customer order's own quantity from the distributed amount it edits", () => {
+    expect(agentOrderCapacityForCustomerOrderItem({
+      agentOrder,
+      productId: "product-a",
+      customerOrderStatus: "processing",
+      currentQuantity: 7,
+    })).toEqual({ totalQuantity: 10, distributedQuantity: 0 });
+  });
+
+  it("uses only approved allocations for a pending customer order", () => {
+    expect(agentOrderCapacityForCustomerOrderItem({
+      agentOrder,
+      productId: "product-a",
+      customerOrderStatus: "pending",
+      currentQuantity: 5,
+    })).toEqual({ totalQuantity: 10, distributedQuantity: 7 });
+  });
+
+  it("has no agent order capacity for products the agent order does not carry", () => {
+    expect(agentOrderCapacityForCustomerOrderItem({
+      agentOrder,
+      productId: "product-c",
+      customerOrderStatus: "processing",
+      currentQuantity: 0,
+    })).toBeNull();
   });
 });

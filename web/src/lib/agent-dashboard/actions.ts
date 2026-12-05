@@ -3,7 +3,12 @@ import { z } from "zod";
 
 import { logDevelopmentActionError } from "@/lib/request-logger";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { assertAgentOrderAllowsCustomerAttach, parseAttachCustomerEntriesJson, type AgentOrderAttachEntry } from "@/lib/agent-order-attach";
+import {
+  assertAgentOrderAllowsCustomerAttach,
+  assertAgentOrderQuantityIncreaseConfirmed,
+  parseAttachCustomerEntriesJson,
+  type AgentOrderAttachEntry,
+} from "@/lib/agent-order-attach";
 import {
   executeAgentProfileUpdate,
   parseAgentProfileUpdateFields,
@@ -82,6 +87,7 @@ export type AgentAction =
       agentOrderId: string;
       entries: AgentOrderAttachEntry[];
       requireApproval: boolean;
+      confirmQuantityIncrease: boolean;
     }
   | {
       type: "update-agent-profile";
@@ -184,6 +190,7 @@ export function parseAgentActionFormData(
           agentOrderId: uuidSchema.parse(requiredString(formData, "agentOrderId")),
           entries: parseAttachCustomerEntriesJson(entriesJson),
           requireApproval: true,
+          confirmQuantityIncrease: formData.get("confirmQuantityIncrease") === "true",
         },
       };
     }
@@ -305,6 +312,13 @@ export async function executeAgentAction(
         throw new Error("Unable to submit agent order.");
       }
 
+      if (action.payload.mode === "distribution") {
+        return {
+          statusMessage: "Order submitted. Next: open it and attach customers.",
+          redirectPath: `/agent/orders/multi-customers/${data}`,
+        };
+      }
+
       return;
     }
     case "record-agent-payment": {
@@ -343,6 +357,7 @@ export async function executeAgentAction(
     }
     case "attach-agent-order-customer": {
       const releaseSchedule = await assertAgentOrderAllowsCustomerAttach(supabase, action.agentOrderId);
+      await assertAgentOrderQuantityIncreaseConfirmed(supabase, action);
 
       const trackingNumbers: string[] = [];
       const emailStatuses: NewCustomerTrackingEmailStatus[] = [];

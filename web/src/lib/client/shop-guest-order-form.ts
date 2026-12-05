@@ -1,3 +1,5 @@
+import { clearInlineFieldError, showInlineFieldError } from "./inline-field-error";
+
 export type ShopOrderCatalogProduct = {
   id: string;
   name: string;
@@ -185,6 +187,27 @@ function addSelectedProduct(form: HTMLFormElement, catalog: ShopOrderCatalogProd
   line.querySelector<HTMLInputElement>("[data-shop-order-quantity]")?.focus();
 }
 
+const releaseRequiredMessages: Record<string, string> = {
+  releaseDate: "Release date is required.",
+  releaseTime: "Release time is required.",
+};
+
+function releaseScheduleErrors(form: HTMLFormElement) {
+  return (["releaseDate", "releaseTime"] as const).flatMap((name) => {
+    const field = form.querySelector<HTMLInputElement>(`[name="${name}"]`);
+    if (!field) return [];
+
+    if (field.value.trim()) {
+      clearInlineFieldError(field);
+      return [];
+    }
+
+    const message = releaseRequiredMessages[name];
+    showInlineFieldError(field, message);
+    return [{ field, message }];
+  });
+}
+
 export function initShopGuestOrderForm() {
   const form = document.querySelector<HTMLFormElement>(".shop-guest-order-form");
   if (!form || form.dataset.shopGuestOrderInitialized === "true") return;
@@ -241,6 +264,34 @@ export function initShopGuestOrderForm() {
 
     quantityInput.value = String(Number(nextQuantity.toFixed(3)));
     updateTotals();
+  });
+
+  const clearReleaseErrorOnEdit = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.name !== "releaseDate" && target.name !== "releaseTime") return;
+    if (target.getAttribute("aria-invalid") === "true") {
+      clearInlineFieldError(target);
+    }
+  };
+  form.addEventListener("input", clearReleaseErrorOnEdit);
+  form.addEventListener("change", clearReleaseErrorOnEdit);
+
+  form.addEventListener("invalid", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.name !== "releaseDate" && target.name !== "releaseTime") return;
+    event.preventDefault();
+    showInlineFieldError(target, releaseRequiredMessages[target.name]);
+  }, true);
+
+  form.addEventListener("submit", (event) => {
+    if (releaseScheduleErrors(form).length > 0) {
+      event.preventDefault();
+      const firstInvalid = form.querySelector<HTMLInputElement>("[name='releaseDate'][aria-invalid='true'], [name='releaseTime'][aria-invalid='true']");
+      firstInvalid?.focus({ preventScroll: true });
+      firstInvalid?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }
   });
 
   syncEmptyState(form);

@@ -19,6 +19,7 @@ import {
 } from "@/lib/agent-dashboard/view";
 import {
   attachCustomerBlockMessage,
+  agentOrderOverDistributedQuantity,
   formatAgentOrderDistributionStatus,
   formatPendingIndicator,
   getAgentOrderProductDistribution,
@@ -47,6 +48,7 @@ type ProductOption = {
   unitLabel: string;
   defaultPrice: number;
   remainingQuantity?: number | null;
+  totalQuantity?: number | null;
 };
 
 type OrderStatusCounts = {
@@ -363,10 +365,16 @@ const remittanceOrderOptions: RemittanceOrderOption[] = agentOrder.customer_orde
                         </div>
                         <div>
                           <dt>Distribution</dt>
-                          <dd>
+                          <dd
+                            class:list={[
+                              agentOrderOverDistributedQuantity(distribution) > 0 && "agent-order-distribution-status--over",
+                            ]}
+                          >
                             {formatAgentOrderDistributionStatus({
                               remainingQuantity: distribution.remainingQuantity,
                               unitLabel: item.product?.unit_label ?? "unit",
+                              totalQuantity: distribution.totalQuantity,
+                              approvedDistributedQuantity: distribution.approvedDistributedQuantity,
                             })}
                           </dd>
                         </div>

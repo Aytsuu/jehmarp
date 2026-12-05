@@ -308,4 +308,68 @@ describe("admin notifications", () => {
     expect(pageData.pagination.page).toBe(2);
     expect(pageData.unreadCount).toBe(12);
   });
+
+  it("notifies admins who changed which product quantity on which order", () => {
+    const data = {
+      resellerApplications: [],
+      orders: [],
+      contactInquiries: [],
+      customers: [],
+      readAdminNotificationIds: ["order-quantity-change-change-2"],
+      orderItemQuantityChanges: [
+        {
+          id: "change-1",
+          order_id: "dc3abf7d-c681-45f4-b39f-487ebe43a9a8",
+          order_kind: "customer",
+          product_name: "Pork Belly",
+          unit_label: "kg",
+          from_quantity: 10,
+          to_quantity: 12.5,
+          changed_by: "user-1",
+          changed_by_name: "Paolo Araneta",
+          changed_at: "2026-12-05T10:00:00.000Z",
+        },
+        {
+          id: "change-2",
+          order_id: "7fb1c7aa-0000-4000-8000-000000000000",
+          order_kind: "distribution",
+          product_name: "Liempo",
+          unit_label: "kg",
+          from_quantity: 9,
+          to_quantity: 11,
+          changed_by: "user-2",
+          changed_by_name: "Agent Ana",
+          changed_at: "2026-12-05T09:00:00.000Z",
+        },
+      ],
+    } as unknown as Parameters<typeof buildAdminNotifications>[0];
+
+    const notifications = buildAdminNotifications(data, new Date("2026-12-05T12:00:00.000Z"));
+
+    expect(notifications).toEqual([
+      {
+        id: "order-quantity-change-change-1",
+        type: "Order Update",
+        title: "Product quantity changed",
+        message: "Paolo Araneta changed Pork Belly on Order-DC3ABF from 10 kg to 12.5 kg.",
+        date: "2026-12-05T10:00:00.000Z",
+        link: "/admin/orders/customer/dc3abf7d-c681-45f4-b39f-487ebe43a9a8",
+        severity: "info",
+        isUnread: true,
+      },
+      {
+        id: "order-quantity-change-change-2",
+        type: "Order Update",
+        title: "Product quantity changed",
+        message: "Agent Ana changed Liempo on Order-7FB1C7 from 9 kg to 11 kg.",
+        date: "2026-12-05T09:00:00.000Z",
+        link: "/admin/orders/agent/7fb1c7aa-0000-4000-8000-000000000000",
+        severity: "info",
+        isUnread: false,
+      },
+    ]);
+    expect(getAdminUnreadNotificationIds(data, new Date("2026-12-05T12:00:00.000Z"))).toEqual([
+      "order-quantity-change-change-1",
+    ]);
+  });
 });

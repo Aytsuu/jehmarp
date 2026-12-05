@@ -7,7 +7,12 @@ import {
   requiredDateAndTimeFromFormData,
   requiredDateTimeFromFormData,
 } from "@/lib/datetime";
-import { parseAttachCustomerEntriesJson, assertAgentOrderAllowsCustomerAttach, type AgentOrderAttachEntry } from "@/lib/agent-order-attach";
+import {
+  parseAttachCustomerEntriesJson,
+  assertAgentOrderAllowsCustomerAttach,
+  assertAgentOrderQuantityIncreaseConfirmed,
+  type AgentOrderAttachEntry,
+} from "@/lib/agent-order-attach";
 import {
   ensureSalesInvoiceBeforeAgentPaymentConfirmation,
   ensureSalesInvoiceWhenOrderFullyPaid,
@@ -79,6 +84,10 @@ import {
 import { formatDateTime } from "./view";
 import { loadCustomers, loadOrders } from "./data";
 import { getUnpaidOrderCheckNotificationIds } from "./unpaid-order-checks";
+import {
+  loadRecentOrderItemQuantityChanges,
+  orderQuantityChangeNotificationPrefix,
+} from "@/lib/order-item-quantity-history";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { PRODUCT_IMAGE_BUCKET, isManagedStoragePath, toManagedStorageObjectPath } from "@/lib/supabase/storage";
@@ -400,6 +409,7 @@ export type AdminAction =
       agentOrderId: string;
       entries: AgentOrderAttachEntry[];
       requireApproval: boolean;
+      confirmQuantityIncrease: boolean;
     }
   | {
       type: "record-payment";
@@ -526,6 +536,7 @@ export type AdminAction =
         final_quantity: number;
         add_details: string | null;
       };
+      confirmQuantityIncrease: boolean;
     }
   | {
       type: "remove-order-item";
@@ -537,6 +548,7 @@ export type AdminAction =
       payload: {
         partial_quantity: number;
       };
+      confirmQuantityIncrease: boolean;
     }
   | PlatformSettingsAdminAction;
 
@@ -906,6 +918,7 @@ export async function executeAdminAction(
       return;
     case "attach-agent-order-customer": {
       const releaseSchedule = await assertAgentOrderAllowsCustomerAttach(supabase, action.agentOrderId);
+      await assertAgentOrderQuantityIncreaseConfirmed(supabase, action);
 
       for (const entry of action.entries) {
         const releaseSchedulePayload = {
@@ -948,6 +961,18 @@ export async function executeAdminAction(
     }
     case "add-order-item":
       await assertOrderProductsEditable(supabase, action.orderId);
+
+      if (await loadOrderAgentOrderLink(supabase, action.orderId)) {
+        await setCustomerOrderItemQuantityUnderAgentOrder(supabase, {
+          orderId: action.orderId,
+          productId: action.payload.product_id,
+          quantity: action.payload.partial_quantity,
+          confirmQuantityIncrease: action.confirmQuantityIncrease,
+          addDetails: action.payload.add_details,
+        });
+        return;
+      }
+
       await executeTableInsert(supabase, "order_item", action.payload);
       return;
     case "remove-order-item": {
@@ -968,6 +993,19 @@ export async function executeAdminAction(
         quantity: action.payload.partial_quantity,
         type: "update",
       });
+      const agentOrderItem = await loadOrderItemAgentOrderLink(supabase, action.orderItemId);
+
+      if (agentOrderItem) {
+        await setCustomerOrderItemQuantityUnderAgentOrder(supabase, {
+          orderId,
+          productId: agentOrderItem.productId,
+          quantity: action.payload.partial_quantity,
+          confirmQuantityIncrease: action.confirmQuantityIncrease,
+          addDetails: null,
+        });
+        return;
+      }
+
       await executeTableUpdate(supabase, "order_item", action.orderItemId, action.payload);
       return;
     }
@@ -1513,6 +1551,7 @@ function parseAdminActionFormDataOrThrow(
         agentOrderId: uuidSchema.parse(requiredString(formData, "agentOrderId")),
         entries: parseAttachCustomerEntriesJson(entriesJson),
         requireApproval: false,
+        confirmQuantityIncrease: formData.get("confirmQuantityIncrease") === "true",
       });
     }
     case "update-invoice-item-quantity":
@@ -1537,6 +1576,7 @@ function parseAdminActionFormDataOrThrow(
           final_quantity: quantity,
           add_details: optionalString(formData, "addDetails"),
         },
+        confirmQuantityIncrease: formData.get("confirmQuantityIncrease") === "true",
       });
     }
     case "remove-order-item":
@@ -1551,6 +1591,7 @@ function parseAdminActionFormDataOrThrow(
         payload: {
           partial_quantity: positiveNumber(formData, "quantity"),
         },
+        confirmQuantityIncrease: formData.get("confirmQuantityIncrease") === "true",
       });
     case "record-payment":
       return success({
@@ -3445,6 +3486,71 @@ async function executeCustomerRegistrationLinkCreate(
   return { token, expiresAt };
 }
 
+function isLinkedToAgentOrder(order: unknown) {
+  const link = (Array.isArray(order) ? order[0] : order) as
+    | { parent_order_id?: unknown; converted_at?: unknown }
+    | null
+    | undefined;
+
+  return typeof link?.parent_order_id === "string" && !link.converted_at;
+}
+
+/** Customer orders still under an agent order change quantities through the agent order capacity RPC. */
+async function loadOrderAgentOrderLink(supabase: SupabaseServerClient, orderId: string) {
+  const { data, error } = await supabase
+    .from("order")
+    .select("parent_order_id, converted_at")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error("Unable to verify the agent order before updating order products.");
+  }
+
+  return isLinkedToAgentOrder(data);
+}
+
+async function loadOrderItemAgentOrderLink(supabase: SupabaseServerClient, orderItemId: string) {
+  const { data, error } = await supabase
+    .from("order_item")
+    .select("product_id, order:order_id(parent_order_id, converted_at)")
+    .eq("id", orderItemId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error("Unable to verify the agent order before updating order products.");
+  }
+
+  const item = data as { product_id?: unknown; order?: unknown } | null;
+
+  return item && typeof item.product_id === "string" && isLinkedToAgentOrder(item.order)
+    ? { productId: item.product_id }
+    : null;
+}
+
+async function setCustomerOrderItemQuantityUnderAgentOrder(
+  supabase: SupabaseServerClient,
+  input: {
+    orderId: string;
+    productId: string;
+    quantity: number;
+    confirmQuantityIncrease: boolean;
+    addDetails: string | null;
+  },
+) {
+  const { error } = await supabase.rpc("set_customer_order_item_quantity", {
+    target_order_id: input.orderId,
+    target_product_id: input.productId,
+    new_quantity: input.quantity,
+    allow_agent_order_increase: input.confirmQuantityIncrease,
+    item_details: input.addDetails,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Unable to update the customer order quantity.");
+  }
+}
+
 async function assertOrderProductsEditableByItemId(
   supabase: SupabaseServerClient,
   orderItemId: string,
@@ -3942,7 +4048,10 @@ async function markAdminNotificationRead(
   notificationId: string,
   adminUserId: string,
 ) {
-  if (notificationId.startsWith("unpaid-check-")) {
+  if (
+    notificationId.startsWith("unpaid-check-") ||
+    notificationId.startsWith(orderQuantityChangeNotificationPrefix)
+  ) {
     await upsertAdminNotificationRead(supabase, notificationId, adminUserId);
     return;
   }
@@ -3988,14 +4097,20 @@ async function markAllAdminNotificationsRead(
     throw new Error("Unable to mark admin notifications as read.");
   }
 
-  const [orders, customers] = await Promise.all([
+  const [orders, customers, quantityChanges] = await Promise.all([
     loadOrders(supabase, 200),
     loadCustomers(supabase),
+    loadRecentOrderItemQuantityChanges(supabase, { limit: 20 }),
   ]);
 
   await upsertAdminNotificationReads(
     supabase,
-    getUnpaidOrderCheckNotificationIds(orders, customers),
+    [
+      ...getUnpaidOrderCheckNotificationIds(orders, customers),
+      ...quantityChanges.map(
+        (change) => `${orderQuantityChangeNotificationPrefix}${change.id}`,
+      ),
+    ],
     adminUserId,
   );
 }

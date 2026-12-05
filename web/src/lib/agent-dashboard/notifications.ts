@@ -1,3 +1,6 @@
+import { formatOrderItemQuantityChange } from "@/lib/order-item-quantity-history";
+import { formatOrderCode } from "@/lib/order-detail-nav";
+
 import type { AgentDashboardData } from "./data";
 import { formatCurrency, fullName } from "./view";
 
@@ -13,7 +16,10 @@ export type AgentNotification = {
   expiresAt?: string;
 };
 
-type AgentNotificationSource = Pick<AgentDashboardData, "orders" | "summary" | "registrationLinks">;
+type AgentNotificationSource = Pick<
+  AgentDashboardData,
+  "orders" | "summary" | "registrationLinks" | "orderItemQuantityChanges"
+>;
 
 function buildAgentActionNotifications(
   data: AgentNotificationSource,
@@ -26,7 +32,7 @@ function buildAgentActionNotifications(
         id: `agent-order-pending-${order.id}`,
         type: "Order Status",
         title: "Order pending review",
-        message: `Order #${order.id.slice(0, 8)} for customer ${order.customer ? fullName(order.customer) : "Guest"} is waiting for admin processing.`,
+        message: `${formatOrderCode(order.id)} for customer ${order.customer ? fullName(order.customer) : "Guest"} is waiting for admin processing.`,
         date: order.created_at,
         link: `/agent/orders/${order.id}`,
         severity: "warning",
@@ -36,12 +42,27 @@ function buildAgentActionNotifications(
         id: `agent-order-unpaid-${order.id}`,
         type: "Payment Alert",
         title: "Order processing, payment pending",
-        message: `Order #${order.id.slice(0, 8)} for customer ${order.customer ? fullName(order.customer) : "Guest"} is processing. Please follow up on payment.`,
+        message: `${formatOrderCode(order.id)} for customer ${order.customer ? fullName(order.customer) : "Guest"} is processing. Please follow up on payment.`,
         date: order.created_at,
         link: `/agent/orders/${order.id}`,
         severity: "info",
       });
     }
+  });
+
+  (data.orderItemQuantityChanges ?? []).forEach((change) => {
+    notifications.push({
+      id: `agent-order-quantity-change-${change.id}`,
+      type: "Order Update",
+      title: "Product quantity changed",
+      message: formatOrderItemQuantityChange(change),
+      date: change.changed_at,
+      link:
+        change.order_kind === "distribution"
+          ? `/agent/orders/multi-customers/${change.order_id}`
+          : `/agent/orders/${change.order_id}`,
+      severity: "info",
+    });
   });
 
   (data.registrationLinks ?? []).forEach((link) => {

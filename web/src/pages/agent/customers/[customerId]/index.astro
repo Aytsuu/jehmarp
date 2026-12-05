@@ -16,6 +16,7 @@ import {
   orderTotal,
 } from "@/lib/agent-dashboard/view";
 import { formatOrderSource } from "@/lib/formatters";
+import { splitCustomerOrders } from "@/lib/agent-dashboard/customer-orders";
 
 export const prerender = false;
 
@@ -34,16 +35,15 @@ if (!customer) {
 }
 
 const customerOrders = data.orders.filter((order) => order.customer_id === customerId);
-const pendingOrders = customerOrders.filter((order) => order.order_status !== "closed");
-const historicalOrders = customerOrders.filter((order) => order.order_status === "closed");
+const { open: openOrders, closed: historicalOrders } = splitCustomerOrders(customerOrders);
 const feedback = formatAgentActionFeedback(Astro.url);
 ---
 
 <AgentRecordPageLayout
   title={`Customer Details - ${fullName(customer)} - JEHMARP`}
-  description="Agent customer detail record, pending orders, and historical summary."
+  description="Agent customer detail record, open orders, and historical summary."
   heading={`Customer Record: ${fullName(customer)}`}
-  intro={`Review detailed profile contact details, reseller attributes, pending workflow orders, and order history.`}
+  intro={`Review detailed profile contact details, reseller attributes, open workflow orders, and order history.`}
   feedback={feedback}
   dashboardData={data}
   backUrl="/agent/customers"
@@ -72,8 +72,8 @@ const feedback = formatAgentActionFeedback(Astro.url);
       <dl class="detail-list">
         <dt>Total orders</dt>
         <dd>{customerOrders.length}</dd>
-        <dt>Pending orders</dt>
-        <dd>{pendingOrders.length}</dd>
+        <dt>Open orders</dt>
+        <dd>{openOrders.length}</dd>
         <dt>Historical orders</dt>
         <dd>{historicalOrders.length}</dd>
       </dl>
@@ -81,9 +81,9 @@ const feedback = formatAgentActionFeedback(Astro.url);
   </div>
 
   <div class="content-section">
-    <h3>Pending Orders ({pendingOrders.length})</h3>
-    {pendingOrders.length === 0 ? (
-      <p class="empty-state">No pending orders found for this customer.</p>
+    <h3>Open Orders ({openOrders.length})</h3>
+    {openOrders.length === 0 ? (
+      <p class="empty-state">No open orders found for this customer.</p>
     ) : (
       <DashboardTableBoard class="dashboard-table-board--record-detail">
         <table class="dashboard-table">
@@ -99,7 +99,7 @@ const feedback = formatAgentActionFeedback(Astro.url);
             </tr>
           </thead>
           <tbody>
-            {pendingOrders.map((order, index) => {
+            {openOrders.map((order, index) => {
               const invoice = order.invoice.length > 0;
               const total = orderTotal(order, invoice ? "final_quantity" : "partial_quantity");
               return (

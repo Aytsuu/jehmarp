@@ -1,4 +1,8 @@
+import { formatCurrency } from "@/lib/admin-dashboard/view";
+import { computeRemainingBalance } from "./payment-balance";
+
 const initializedFlag = "paymentFormToggleInitialized";
+const balanceRefreshEvent = "payment-balance-refresh";
 
 export function initOrderPaymentFormToggle(root: ParentNode = document) {
   root.querySelectorAll<HTMLButtonElement>("[data-toggle-payment-form]").forEach((button) => {
@@ -12,6 +16,7 @@ export function initOrderPaymentFormToggle(root: ParentNode = document) {
     initPaymentPricing(paymentForm);
     button.addEventListener("click", () => {
       paymentForm.hidden = !paymentForm.hidden;
+      paymentForm.dispatchEvent(new Event(balanceRefreshEvent));
     });
   });
 }
@@ -22,6 +27,8 @@ function initPaymentPricing(form: HTMLFormElement) {
 
   const customerTypeSelect = form.querySelector<HTMLSelectElement>("[data-payment-customer-type]");
   const amountInput = form.querySelector<HTMLInputElement>("[data-payment-amount]");
+  const remainingBalanceElement = form.querySelector<HTMLElement>("[data-payment-remaining-balance]");
+  const overpaymentElement = form.querySelector<HTMLElement>("[data-payment-overpayment]");
   const paidTotal = Number(form.dataset.paymentPaidTotal ?? 0);
   const commissionTotal = Number(form.dataset.paymentCommissionTotal ?? 0);
 
@@ -55,6 +62,18 @@ function initPaymentPricing(form: HTMLFormElement) {
     return (Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2);
   }
 
+  let currentBalance = 0;
+
+  function renderRemainingBalance() {
+    if (!remainingBalanceElement) return;
+    const { remaining, overpayment } = computeRemainingBalance(currentBalance, paymentAmountInput.value);
+    remainingBalanceElement.textContent = `Remaining balance: ${formatCurrency(remaining)}`;
+    if (overpaymentElement) {
+      overpaymentElement.hidden = overpayment <= 0;
+      overpaymentElement.textContent = overpayment > 0 ? `Overpayment: ${formatCurrency(overpayment)}` : "";
+    }
+  }
+
   function refreshPaymentAmounts() {
     const orderTotal = currentOrderTotal();
     const balance = Math.max(
@@ -65,6 +84,7 @@ function initPaymentPricing(form: HTMLFormElement) {
     );
     const formattedBalance = formatAmount(balance);
 
+    currentBalance = balance;
     paymentAmountInput.min = "0.01";
     paymentAmountInput.max = formattedBalance;
 
@@ -72,8 +92,14 @@ function initPaymentPricing(form: HTMLFormElement) {
     if (!paymentAmountInput.value || !Number.isFinite(currentAmount) || currentAmount < 0) {
       paymentAmountInput.value = "0.00";
     }
+    renderRemainingBalance();
   }
 
   customerTypeSelect?.addEventListener("change", refreshPaymentAmounts);
+  paymentAmountInput.addEventListener("input", renderRemainingBalance);
+  paymentAmountInput.addEventListener("change", renderRemainingBalance);
+  form.addEventListener(balanceRefreshEvent, renderRemainingBalance);
+  // The browser restores field values after the reset event, so render on the next tick.
+  form.addEventListener("reset", () => setTimeout(renderRemainingBalance, 0));
   refreshPaymentAmounts();
 }

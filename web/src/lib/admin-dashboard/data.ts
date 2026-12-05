@@ -33,6 +33,10 @@ import {
 import type { AdminProductFilters } from "./product-filters";
 import type { AdminResellerApplicationFilters } from "./reseller-application-filters";
 import { computeAdminOrderStatusCounts, type AdminOrderStatusCounts } from "./summary";
+import {
+  loadRecentOrderItemQuantityChanges,
+  type OrderItemQuantityChange,
+} from "@/lib/order-item-quantity-history";
 import { loadReadAdminNotificationIds } from "./admin-notification-read";
 import { agentCustomerBalance } from "./view";
 import type {
@@ -645,6 +649,8 @@ export type AdminDashboardData = {
   contactInquiries: AdminContactInquiry[];
   resellerApplications: AdminResellerApplication[];
   readAdminNotificationIds: string[];
+  /** Latest order product quantity changes (empty until the history migration is applied). */
+  orderItemQuantityChanges?: OrderItemQuantityChange[];
   summary: AdminDashboardSummary;
 };
 
@@ -763,6 +769,7 @@ export async function loadAdminDashboardData(
     contactInquiries,
     resellerApplications,
     readAdminNotificationIds,
+    orderItemQuantityChanges,
   ] = await Promise.all([
     loadPages(supabase),
     loadPageSections(supabase),
@@ -774,6 +781,7 @@ export async function loadAdminDashboardData(
     loadContactInquiries(supabase, options.contactInquiryLimit ?? 50),
     loadResellerApplications(supabase, options.resellerApplicationLimit ?? 50),
     loadReadAdminNotificationIds(supabase),
+    loadRecentOrderItemQuantityChanges(supabase, { limit: 20 }),
   ]);
 
   return {
@@ -787,6 +795,7 @@ export async function loadAdminDashboardData(
     contactInquiries,
     resellerApplications,
     readAdminNotificationIds,
+    orderItemQuantityChanges,
     summary: buildAdminDashboardSummary({
       orders,
       agentOrders,

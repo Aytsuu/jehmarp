@@ -1,7 +1,11 @@
 import { z } from "zod";
 
 import { releaseSchedulePartsFromIso } from "@/lib/datetime";
-import { canAttachCustomerToAgentOrder } from "@/lib/agent-order-distribution";
+import {
+  canAttachCustomerToAgentOrder,
+  computeAgentOrderQuantityIncrease,
+  isApprovedCustomerOrderStatus,
+} from "@/lib/agent-order-distribution";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const uuidSchema = z.uuid();
@@ -158,4 +162,84 @@ export async function assertAgentOrderAllowsCustomerAttach(
   }
 
   return releaseSchedulePartsFromIso(String(agentOrder.release_date));
+}
+
+export const AGENT_ORDER_QUANTITY_INCREASE_UNCONFIRMED_MESSAGE =
+  "Confirm the agent order quantity increase before adding this customer order.";
+
+/**
+ * Mirrors attach_customer_to_agent_order: each entry draws from the agent quantity left after
+ * approved customer orders, and anything beyond that grows the agent order. The browser asks
+ * for confirmation first; this refuses submissions that skipped it.
+ */
+export async function assertAgentOrderQuantityIncreaseConfirmed(
+  supabase: SupabaseServerClient,
+  input: { agentOrderId: string; entries: AgentOrderAttachEntry[]; confirmQuantityIncrease: boolean },
+) {
+  if (input.confirmQuantityIncrease) {
+    return;
+  }
+
+  const [{ data: distributionItems, error: distributionError }, { data: customerOrders, error: customerOrdersError }] =
+    await Promise.all([
+      supabase
+        .from("order_item")
+        .select("product_id, partial_quantity")
+        .eq("order_id", input.agentOrderId)
+        .eq("order_kind", "distribution"),
+      supabase
+        .from("order")
+        .select("order_status, order_item(product_id, partial_quantity)")
+        .eq("parent_order_id", input.agentOrderId)
+        .in("order_kind", ["customer", "personal"]),
+    ]);
+
+  if (distributionError || customerOrdersError) {
+    throw new Error("Unable to verify the agent order quantity before attaching a customer.", {
+      cause: distributionError ?? customerOrdersError,
+    });
+  }
+
+  const totals = new Map<string, number>();
+  for (const item of (distributionItems ?? []) as Array<{ product_id: string; partial_quantity: number | null }>) {
+    totals.set(item.product_id, (totals.get(item.product_id) ?? 0) + Number(item.partial_quantity ?? 0));
+  }
+
+  const approvedDistributed = new Map<string, number>();
+  for (const order of (customerOrders ?? []) as Array<{
+    order_status: string;
+    order_item: Array<{ product_id: string; partial_quantity: number | null }> | null;
+  }>) {
+    if (!isApprovedCustomerOrderStatus(String(order.order_status))) continue;
+
+    for (const item of order.order_item ?? []) {
+      approvedDistributed.set(
+        item.product_id,
+        (approvedDistributed.get(item.product_id) ?? 0) + Number(item.partial_quantity ?? 0),
+      );
+    }
+  }
+
+  const requested = new Map<string, number>();
+  for (const entry of input.entries) {
+    for (const item of entry.items) {
+      requested.set(item.productId, (requested.get(item.productId) ?? 0) + item.quantity);
+    }
+  }
+
+  for (const [productId, requestedQuantity] of requested) {
+    // Products not yet on the agent order are added outright, as before; only existing lines grow.
+    if (!totals.has(productId)) continue;
+
+    const totalQuantity = totals.get(productId) ?? 0;
+    const { increase } = computeAgentOrderQuantityIncrease({
+      totalQuantity,
+      distributedQuantity: Math.min(approvedDistributed.get(productId) ?? 0, totalQuantity),
+      requestedQuantity,
+    });
+
+    if (increase > 0) {
+      throw new Error(AGENT_ORDER_QUANTITY_INCREASE_UNCONFIRMED_MESSAGE);
+    }
+  }
 }

@@ -24,6 +24,7 @@ function createQueryBuilder(response: MockResponse = emptyResponse) {
     is: vi.fn(() => builder),
     gt: vi.fn(() => builder),
     not: vi.fn(() => builder),
+    or: vi.fn(() => builder),
     maybeSingle: vi.fn(() => Promise.resolve({
       data: response.data[0] ?? null,
       error: response.error,
@@ -185,5 +186,63 @@ describe("agent dashboard data", () => {
     expect(customersBuilder.eq).toHaveBeenCalledWith("assigned_agent_id", agentId);
     expect(result.customers).toHaveLength(1);
     expect(result.customers[0]?.id).toBe("customer-1");
+  });
+
+  it("loads recent product quantity changes made by others for agent notifications", async () => {
+    const change = {
+      id: "change-1",
+      order_id: "dc3abf7d-c681-45f4-b39f-487ebe43a9a8",
+      order_kind: "customer",
+      product_name: "Pork Belly",
+      unit_label: "kg",
+      from_quantity: 10,
+      to_quantity: 12.5,
+      changed_by: "admin-user",
+      changed_by_name: "Paolo Araneta",
+      changed_at: "2026-12-05T10:00:00.000Z",
+    };
+    const agentBuilder = createQueryBuilder({
+      data: [{
+        id: "agent-1",
+        user_id: "user-1",
+        customer_id: null,
+        employee_id: null,
+        status: "active",
+        created_at: "2026-07-03T00:00:00.000Z",
+        updated_at: "2026-07-03T00:00:00.000Z",
+        profile: {
+          first_name: "Agent",
+          last_name: "Ana",
+          display_name: "Agent Ana",
+          email: "agent@example.com",
+          phone_number: "09171234567",
+          address: "Manila",
+        },
+      }],
+      error: null,
+    });
+    const historyBuilder = createQueryBuilder({ data: [change], error: null });
+    const emptyBuilder = createQueryBuilder();
+    const from = vi.fn((table: string) => {
+      if (table === "agent") return agentBuilder;
+      if (table === "order_item_quantity_history") return historyBuilder;
+      return emptyBuilder;
+    });
+
+    createSupabaseServerClient.mockReturnValue({
+      from,
+      auth: {
+        getUser: () => Promise.resolve({
+          data: { user: { id: "user-1", email: "agent@example.com" } },
+          error: null,
+        }),
+      },
+    });
+
+    const { loadAgentDashboardData } = await import("./data");
+    const result = await loadAgentDashboardData({ cookies: {}, request: {} } as never, "user-1");
+
+    expect(historyBuilder.or).toHaveBeenCalledWith("changed_by.is.null,changed_by.neq.user-1");
+    expect(result.orderItemQuantityChanges).toEqual([change]);
   });
 });

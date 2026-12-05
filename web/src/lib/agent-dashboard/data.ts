@@ -3,6 +3,10 @@ import type { APIContext } from "astro";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { throwLoadError } from "@/lib/load-error";
 import {
+  loadRecentOrderItemQuantityChanges,
+  type OrderItemQuantityChange,
+} from "@/lib/order-item-quantity-history";
+import {
   agentWithProfileSelect,
   customerWithProfileSelect,
   mapAgentWithProfile,
@@ -378,6 +382,8 @@ export type AgentDashboardData = {
   orders: AgentOrder[];
   summary: AgentDashboardSummary;
   paymentSummary: AgentPaymentSummary;
+  /** Quantity changes others made on orders this agent can access (RLS-filtered). */
+  orderItemQuantityChanges?: OrderItemQuantityChange[];
 };
 
 export async function loadAgentDashboardData(
@@ -386,13 +392,15 @@ export async function loadAgentDashboardData(
 ): Promise<AgentDashboardData> {
   const supabase = createSupabaseServerClient(context);
   const agent = await loadAgentProfile(supabase, userId);
-  const [customers, products, agentOrders, registrationLinks, orders] = await Promise.all([
-    loadAssignedCustomers(supabase, agent),
-    loadActiveProducts(supabase),
-    loadAccessibleAgentOrders(supabase),
-    loadAgentRegistrationLinks(supabase),
-    loadAccessibleOrders(supabase),
-  ]);
+  const [customers, products, agentOrders, registrationLinks, orders, orderItemQuantityChanges] =
+    await Promise.all([
+      loadAssignedCustomers(supabase, agent),
+      loadActiveProducts(supabase),
+      loadAccessibleAgentOrders(supabase),
+      loadAgentRegistrationLinks(supabase),
+      loadAccessibleOrders(supabase),
+      loadRecentOrderItemQuantityChanges(supabase, { limit: 20, excludeChangedBy: userId }),
+    ]);
 
   const myOrders = orders.filter((order) => isAgentMyOrder(order, agent));
 
@@ -405,6 +413,7 @@ export async function loadAgentDashboardData(
     orders,
     summary: buildAgentSummary({ agent, customers, agentOrders, orders: myOrders }),
     paymentSummary: buildAgentPaymentSummary(myOrders),
+    orderItemQuantityChanges,
   };
 }
 

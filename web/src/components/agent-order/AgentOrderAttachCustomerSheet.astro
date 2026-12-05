@@ -3,6 +3,7 @@ import Accordion from "@/components/ui/Accordion.astro";
 import Picker from "@/components/ui/Picker.astro";
 import Sheet from "@/components/ui/Sheet.astro";
 import { formatCurrency } from "@/lib/admin-dashboard/view";
+import { formatOrderCode } from "@/lib/order-detail-nav";
 
 type ProductOption = {
   id: string;
@@ -10,6 +11,7 @@ type ProductOption = {
   unitLabel: string;
   defaultPrice: number;
   remainingQuantity?: number | null;
+  totalQuantity?: number | null;
 };
 
 type Props = {
@@ -65,9 +67,12 @@ function productOptionLabel(product: ProductOption) {
     data-can-submit={String(canSubmit)}
     data-customer-picker-endpoint={customerPickerEndpoint}
     data-customer-picker-agent-order-id={agentOrderId}
+    data-agent-order-code={formatOrderCode(agentOrderId)}
+    data-quantity-increase-mode={mode === "agent" ? "approval" : "immediate"}
     data-astro-reload
   >
     <input type="hidden" name="action" value={actionName} />
+    <input type="hidden" name="confirmQuantityIncrease" value="" data-confirm-quantity-increase />
     <input type="hidden" name="agentOrderId" value={agentOrderId} />
     <input type="hidden" name="attachCustomerEntries" value="" data-attach-customer-entries />
 
@@ -185,6 +190,8 @@ function productOptionLabel(product: ProductOption) {
                           data-product-name={product.name}
                           data-product-price={product.defaultPrice}
                           data-product-remaining={product.remainingQuantity ?? ""}
+                          data-product-total={product.totalQuantity ?? ""}
+                          data-product-unit-label={product.unitLabel}
                         >
                           {productOptionLabel(product)}
                         </option>
@@ -333,6 +340,8 @@ function productOptionLabel(product: ProductOption) {
                               data-product-name={product.name}
                               data-product-price={product.defaultPrice}
                               data-product-remaining={product.remainingQuantity ?? ""}
+                              data-product-total={product.totalQuantity ?? ""}
+                              data-product-unit-label={product.unitLabel}
                             >
                               {productOptionLabel(product)}
                             </option>
@@ -392,6 +401,8 @@ function productOptionLabel(product: ProductOption) {
                     data-product-name={product.name}
                     data-product-price={product.defaultPrice}
                     data-product-remaining={product.remainingQuantity ?? ""}
+                    data-product-total={product.totalQuantity ?? ""}
+                    data-product-unit-label={product.unitLabel}
                   >
                     {productOptionLabel(product)}
                   </option>

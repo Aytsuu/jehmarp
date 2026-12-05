@@ -14,6 +14,8 @@ describe("parseGuestOrderFormData", () => {
     formData.set("phoneNumber", "09170000000");
     formData.set("email", "maria@example.com");
     formData.set("address", "San Pedro");
+    formData.set("releaseDate", "2026-12-18");
+    formData.set("releaseTime", "09:30");
     formData.set("quantity:product-1", "2");
     formData.set("details:product-1", "Cut small");
     formData.set("quantity:product-2", "0");
@@ -29,6 +31,8 @@ describe("parseGuestOrderFormData", () => {
           email: "maria@example.com",
           address: "San Pedro",
         },
+        releaseDate: "2026-12-18",
+        releaseTime: "09:30",
         items: [
           {
             productId: "product-1",
@@ -97,6 +101,42 @@ describe("parseGuestOrderFormData", () => {
     expect(result).toMatchObject({
       success: false,
       errors: expect.arrayContaining(["Please complete the verification challenge."]),
+    });
+  });
+
+  it("rejects guest orders without a release date", () => {
+    const formData = validFormData();
+    formData.delete("releaseDate");
+
+    const result = parseGuestOrderFormData(formData);
+
+    expect(result).toEqual({
+      success: false,
+      errors: ["Release date is required."],
+    });
+  });
+
+  it("rejects guest orders without a release time", () => {
+    const formData = validFormData();
+    formData.delete("releaseTime");
+
+    const result = parseGuestOrderFormData(formData);
+
+    expect(result).toEqual({
+      success: false,
+      errors: ["Release time is required."],
+    });
+  });
+
+  it("rejects guest orders with a release date that is not YYYY-MM-DD", () => {
+    const formData = validFormData();
+    formData.set("releaseDate", "12/18/2026");
+
+    const result = parseGuestOrderFormData(formData);
+
+    expect(result).toEqual({
+      success: false,
+      errors: ["Date must use YYYY-MM-DD format."],
     });
   });
 });
@@ -177,7 +217,11 @@ describe("submitGuestOrder", () => {
     expect(String(fetcher.mock.calls[1]?.[0])).not.toContain("203.0.113.10");
     expect(String(fetcher.mock.calls[5]?.[0])).not.toContain("San%20Pedro");
     expect(rpc).toHaveBeenCalledWith("submit_guest_order", {
-      customer_payload: validPayload().customer,
+      customer_payload: {
+        ...validPayload().customer,
+        releaseDate: "2026-12-18",
+        releaseTime: "09:30",
+      },
       item_payload: validPayload().items,
     });
   });
@@ -283,6 +327,8 @@ function validFormData(): FormData {
   formData.set("phoneNumber", "09170000000");
   formData.set("email", "maria@example.com");
   formData.set("address", "San Pedro");
+  formData.set("releaseDate", "2026-12-18");
+  formData.set("releaseTime", "09:30");
   formData.set("quantity:product-1", "2");
   formData.set("details:product-1", "Cut small");
   formData.set("cf-turnstile-response", "turnstile-token");
@@ -299,6 +345,8 @@ function validPayload() {
       email: "maria@example.com",
       address: "San Pedro",
     },
+    releaseDate: "2026-12-18",
+    releaseTime: "09:30",
     items: [
       {
         productId: "product-1",

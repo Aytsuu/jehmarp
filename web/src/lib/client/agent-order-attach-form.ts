@@ -1,6 +1,11 @@
 import { calculateOrderItemsTotal } from "@/lib/client/order-total";
 import { initOrderCustomerPicker } from "@/lib/client/order-customer-picker";
 import { getOrderCreditLimitWarning, type OrderCreditLimitWarning } from "@/lib/client/order-credit-limit";
+import {
+  computeAgentOrderQuantityIncrease,
+  formatAgentOrderQuantityIncreaseConfirmation,
+  type AgentOrderQuantityIncreaseLine,
+} from "@/lib/agent-order-distribution";
 
 type CustomerPickerController = ReturnType<typeof initOrderCustomerPicker>;
 
@@ -144,6 +149,48 @@ function getCustomerEntryCreditLimitWarning(entry: HTMLElement) {
         ...warning,
       }
     : null;
+}
+
+/**
+ * Sums requested quantities per product across every customer entry (the server attaches
+ * them one after another, so they share the remaining agent quantity) and returns the
+ * products whose agent order total must grow.
+ */
+function collectAgentOrderQuantityIncreases(form: HTMLFormElement): AgentOrderQuantityIncreaseLine[] {
+  const requested = new Map<string, { option: HTMLOptionElement; quantity: number }>();
+
+  form.querySelectorAll<HTMLElement>("[data-customer-entries] [data-order-item-row]").forEach((row) => {
+    const option = row.querySelector<HTMLSelectElement>("[data-order-product-select]")?.selectedOptions?.[0];
+    const quantity = Number(row.querySelector<HTMLInputElement>("[data-order-quantity]")?.value ?? 0);
+
+    // Products the agent order does not carry yet have no total; they are added outright, unconfirmed.
+    if (!option?.value || !option.dataset.productTotal || !Number.isFinite(quantity) || quantity <= 0) {
+      return;
+    }
+
+    const current = requested.get(option.value);
+    requested.set(option.value, { option, quantity: (current?.quantity ?? 0) + quantity });
+  });
+
+  return [...requested.values()].flatMap(({ option, quantity }) => {
+    const totalQuantity = Number(option.dataset.productTotal ?? 0);
+    const remainingQuantity = Number(option.dataset.productRemaining ?? 0);
+    const { increase, nextTotal } = computeAgentOrderQuantityIncrease({
+      totalQuantity,
+      distributedQuantity: Math.max(totalQuantity - remainingQuantity, 0),
+      requestedQuantity: quantity,
+    });
+
+    if (increase <= 0) return [];
+
+    return [{
+      productName: option.dataset.productName?.trim() || "Product",
+      unitLabel: option.dataset.productUnitLabel?.trim() || "unit",
+      increase,
+      fromQuantity: totalQuantity,
+      toQuantity: nextTotal,
+    }];
+  });
 }
 
 function formatCreditLimitConfirmationMessage(
@@ -503,6 +550,24 @@ export function initAgentOrderAttachForm(root: ParentNode = document) {
       return window.confirm(formatCreditLimitConfirmationMessage(warnings));
     }
 
+    function confirmAgentOrderQuantityIncrease() {
+      const flag = form.querySelector<HTMLInputElement>("[data-confirm-quantity-increase]");
+      if (flag) flag.value = "";
+
+      const increases = collectAgentOrderQuantityIncreases(form);
+      if (increases.length === 0) return true;
+
+      const confirmed = window.confirm(formatAgentOrderQuantityIncreaseConfirmation({
+        orderCode: form.dataset.agentOrderCode?.trim() || "this agent order",
+        increases,
+        awaitsApproval: form.dataset.quantityIncreaseMode === "approval",
+      }));
+
+      if (confirmed && flag) flag.value = "true";
+
+      return confirmed;
+    }
+
     form.addEventListener("invalid", () => {
       revealInvalidFields(form);
     }, true);
@@ -510,7 +575,7 @@ export function initAgentOrderAttachForm(root: ParentNode = document) {
     form.addEventListener("submit", (event) => {
       prepareFormForSubmit();
 
-      if (!confirmCreditLimitWarnings()) {
+      if (!confirmCreditLimitWarnings() || !confirmAgentOrderQuantityIncrease()) {
         event.preventDefault();
         return;
       }

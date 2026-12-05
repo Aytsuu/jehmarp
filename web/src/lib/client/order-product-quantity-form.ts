@@ -1,7 +1,14 @@
+import {
+  confirmAgentOrderQuantityIncrease,
+  optionalDatasetNumber,
+} from "./agent-order-quantity-increase-confirm";
+import { clearInlineFieldError, showInlineFieldError } from "./inline-field-error";
+
 const initializedFlag = "orderProductQuantityValidationInitialized";
 const paymentCoverageMessage =
   "Order product quantities cannot be reduced below the recorded payment total.";
 const positiveQuantityMessage = "Quantity must be greater than zero.";
+const requiredQuantityMessage = "Quantity is required.";
 
 export function initOrderProductQuantityForms(root: ParentNode = document) {
   root
@@ -28,43 +35,119 @@ function initQuantityForm(
   input: HTMLInputElement,
   submitButton: HTMLButtonElement,
 ) {
-  const originalQuantity = numberFromDataset(form.dataset.orderQuantityOriginal, Number(input.value));
-  const isReadonly = input.disabled || submitButton.disabled;
+  const originalQuantity = numberFromDataset(
+    form.dataset.orderQuantityOriginal ?? input.dataset.initialQuantity,
+    Number(input.value),
+  );
+  const lineTotal =
+    form
+      .closest(".agent-order-products-modal__item")
+      ?.querySelector<HTMLElement>("[data-order-product-line-total]") ??
+    form.querySelector<HTMLElement>("[data-order-product-line-total]");
+  // Save is rendered disabled as the "unchanged" default; only a disabled input means read-only.
+  const isReadonly = input.disabled;
+
+  function quantityError() {
+    const quantityText = input.value.trim();
+
+    if (!quantityText) {
+      return requiredQuantityMessage;
+    }
+
+    const quantity = Number(quantityText);
+
+    if (!Number.isFinite(quantity)) {
+      return null;
+    }
+
+    if (quantity <= 0) {
+      return positiveQuantityMessage;
+    }
+
+    if (!projectedReceivableCoversRecordedPayments(form, quantity)) {
+      return paymentCoverageMessage;
+    }
+
+    return null;
+  }
 
   function refreshValidity() {
-    input.setCustomValidity("");
+    const error = quantityError();
+    input.setCustomValidity(error ?? "");
+
+    if (error) {
+      showInlineFieldError(input, error, form);
+    } else {
+      clearInlineFieldError(input);
+    }
 
     const quantity = Number(input.value);
     const isChanged = !sameQuantity(quantity, originalQuantity);
 
-    submitButton.disabled = isReadonly || !isChanged;
+    submitButton.disabled = isReadonly || !isChanged || error !== null;
+    syncLineTotal(lineTotal, error === null ? quantity : Number.NaN);
 
-    if (!input.value.trim() || !Number.isFinite(quantity)) {
-      return;
-    }
-
-    if (quantity <= 0) {
-      input.setCustomValidity(positiveQuantityMessage);
-      return;
-    }
-
-    if (!projectedReceivableCoversRecordedPayments(form, quantity)) {
-      input.setCustomValidity(paymentCoverageMessage);
-    }
+    return error;
   }
 
   input.addEventListener("input", refreshValidity);
   input.addEventListener("change", refreshValidity);
+  form.noValidate = true;
   form.addEventListener("submit", (event) => {
-    refreshValidity();
+    if (refreshValidity()) {
+      event.preventDefault();
+      input.focus();
+      return;
+    }
 
-    if (!input.checkValidity()) {
+    // Agent order products keep their distributed minimum through the input's min attribute,
+    // reported natively (no inline explanation).
+    if (input.validity.rangeUnderflow) {
       event.preventDefault();
       input.reportValidity();
+      return;
+    }
+
+    if (!confirmCustomerOrderAgentIncrease(form, Number(input.value))) {
+      event.preventDefault();
     }
   });
 
   refreshValidity();
+}
+
+function confirmCustomerOrderAgentIncrease(form: HTMLFormElement, quantity: number) {
+  const totalQuantity = optionalDatasetNumber(form.dataset.agentOrderTotal);
+
+  if (totalQuantity === null) return true;
+
+  return confirmAgentOrderQuantityIncrease(form, {
+    productName: form.dataset.agentOrderProductName?.trim() || "This product",
+    unitLabel: form.dataset.agentOrderUnitLabel?.trim() || "unit",
+    totalQuantity,
+    distributedQuantity: optionalDatasetNumber(form.dataset.agentOrderDistributed) ?? 0,
+    requestedQuantity: quantity,
+  });
+}
+
+function syncLineTotal(lineTotal: HTMLElement | null, quantity: number) {
+  if (!lineTotal) return;
+
+  const unitPrice = Number(lineTotal.dataset.unitPrice);
+
+  if (!Number.isFinite(unitPrice)) return;
+
+  lineTotal.textContent =
+    Number.isFinite(quantity) && quantity > 0 ? formatCurrency(quantity * unitPrice) : "—";
+}
+
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("en-PH", {
+    style: "currency",
+    currency: "PHP",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
 }
 
 function projectedReceivableCoversRecordedPayments(form: HTMLFormElement, quantity: number) {

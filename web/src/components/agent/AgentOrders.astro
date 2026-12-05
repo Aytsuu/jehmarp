@@ -3,6 +3,7 @@ import Accordion from "@/components/ui/Accordion.astro";
 import Sheet from "@/components/ui/Sheet.astro";
 import AgentRecordCard from "@/components/agent/AgentRecordCard.astro";
 import DashboardTablePagination from "@/components/dashboard/DashboardTablePagination.astro";
+import RequiredMark from "@/components/dashboard/RequiredMark.astro";
 import StatusBadge from "@/components/dashboard/StatusBadge.astro";
 import type { AgentDashboardData } from "@/lib/agent-dashboard/data";
 import {
@@ -29,7 +30,9 @@ const orderRows = [
     created_at: order.created_at,
     order_status: order.order_status,
     payment_status: agentOrderPaymentStatus(order),
-    customer_label: `${order.customer_order.length} customer${order.customer_order.length === 1 ? "" : "s"}`,
+    customer_label: order.customer_order.length === 0
+      ? "No customers yet · attach customers"
+      : `${order.customer_order.length} customer${order.customer_order.length === 1 ? "" : "s"}`,
     total: agentOrderTotal(order),
     href: `/agent/orders/multi-customers/${order.id}`,
   })),
@@ -144,7 +147,7 @@ const orderRows = [
               </button>
               <div class="order-item-accordion__fields" data-order-item-row>
                 <label class="field-row">
-                  <span>Product</span>
+                  <span>Product <RequiredMark /></span>
                   <select
                     name="productId"
                     required
@@ -164,7 +167,7 @@ const orderRows = [
                   </select>
                 </label>
                 <label class="field-row">
-                  <span>Quantity</span>
+                  <span>Quantity <RequiredMark /></span>
                   <input
                     name="quantity"
                     type="number"
@@ -216,7 +219,7 @@ const orderRows = [
             <div class="order-create-section__body">
               <div class="order-create-form__field-pair">
                 <label class="field-row">
-                  <span>Release date</span>
+                  <span>Release date <RequiredMark /></span>
                   <input
                     name="releaseDate"
                     type="date"
@@ -225,7 +228,7 @@ const orderRows = [
                   />
                 </label>
                 <label class="field-row">
-                  <span>Release time</span>
+                  <span>Release time <RequiredMark /></span>
                   <input
                     name="releaseTime"
                     type="time"
@@ -289,7 +292,7 @@ const orderRows = [
           <div class="ui-accordion__content">
             <div class="order-item-accordion__fields" data-order-item-row>
               <label class="field-row">
-                <span>Product</span>
+                <span>Product <RequiredMark /></span>
                 <select
                   name="productId"
                   required
@@ -309,7 +312,7 @@ const orderRows = [
                 </select>
               </label>
               <label class="field-row">
-                <span>Quantity</span>
+                <span>Quantity <RequiredMark /></span>
                 <input
                   name="quantity"
                   type="number"
@@ -433,12 +436,14 @@ const orderRows = [
 
 <script>
   import { calculateOrderItemsTotal } from "@/lib/client/order-total";
+  import { initAgentOrderFormValidation } from "@/lib/client/agent-order-form-validation";
 
   function initAgentOrderForm() {
     const form = document.querySelector<HTMLFormElement>("#agent-create-order-form");
     if (!form || form.dataset.agentOrderFormInitialized === "true") return;
     form.dataset.agentOrderFormInitialized = "true";
     const orderForm = form;
+    initAgentOrderFormValidation(orderForm);
 
     const orderItems = orderForm.querySelector<HTMLElement>("[data-order-items]");
     const orderItemTemplate = orderForm.querySelector<HTMLTemplateElement>("[data-order-item-template]");

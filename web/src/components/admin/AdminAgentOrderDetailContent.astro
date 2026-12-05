@@ -27,6 +27,7 @@ import {
   productAgentCommissionLabel,
 } from "@/lib/admin-dashboard/view";
 import {
+  agentOrderOverDistributedQuantity,
   formatAgentOrderDistributionStatus,
   getAgentOrderProductDistribution,
   minimumAgentOrderItemQuantity,
@@ -82,6 +83,7 @@ type Props = {
     unitLabel: string;
     defaultPrice: number;
     remainingQuantity?: number | null;
+    totalQuantity?: number | null;
   }>;
   todayDate: string;
   todayTime: string;
@@ -935,10 +937,17 @@ const customerOrderStatusLegend = distributionCustomerOrderStatusLegend.map((seg
                         }
                       </div>
                     </div>
-                    <p class="agent-order-products-modal__meta">
+                    <p
+                      class:list={[
+                        "agent-order-products-modal__meta",
+                        agentOrderOverDistributedQuantity(distribution) > 0 && "agent-order-distribution-status--over",
+                      ]}
+                    >
                       {formatAgentOrderDistributionStatus({
                         remainingQuantity: distribution.remainingQuantity,
                         unitLabel,
+                        totalQuantity: distribution.totalQuantity,
+                        approvedDistributedQuantity: distribution.approvedDistributedQuantity,
                       })}
                     </p>
                   </li>

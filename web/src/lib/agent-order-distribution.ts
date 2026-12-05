@@ -145,6 +145,34 @@ export function getAgentOrderProductDistribution(
   };
 }
 
+/**
+ * What a customer order item under an agent order may use: the agent order total and the
+ * approved allocations other than this item (a pending order is not counted yet).
+ * Null when the agent order does not carry the product.
+ */
+export function agentOrderCapacityForCustomerOrderItem(input: {
+  agentOrder: AgentOrderDistributionSource;
+  productId: string;
+  customerOrderStatus: string;
+  currentQuantity: number;
+}) {
+  if (!input.agentOrder.agent_order_item.some((item) => item.product_id === input.productId)) {
+    return null;
+  }
+
+  const distribution = getAgentOrderProductDistribution(input.agentOrder, input.productId);
+  const ownApprovedQuantity = isApprovedCustomerOrderStatus(input.customerOrderStatus)
+    ? input.currentQuantity
+    : 0;
+
+  return {
+    totalQuantity: distribution.totalQuantity,
+    distributedQuantity: roundQuantity(
+      Math.max(distribution.approvedDistributedQuantity - ownApprovedQuantity, 0),
+    ),
+  };
+}
+
 export function canDecreaseAgentOrderItemQuantity(input: {
   currentQuantity: number;
   newQuantity: number;
@@ -169,12 +197,76 @@ export function minimumAgentOrderItemQuantity(approvedDistributedQuantity: numbe
 export function formatAgentOrderDistributionStatus(input: {
   remainingQuantity: number;
   unitLabel: string;
+  totalQuantity?: number;
+  approvedDistributedQuantity?: number;
 }) {
+  const overDistributedQuantity = agentOrderOverDistributedQuantity(input);
+
+  if (overDistributedQuantity > 0) {
+    return `Over-distributed by ${overDistributedQuantity} ${input.unitLabel}`;
+  }
+
   if (input.remainingQuantity <= 0) {
     return "Fully Distributed";
   }
 
   return `${input.remainingQuantity} ${input.unitLabel} remaining for distribution`;
+}
+
+export function agentOrderOverDistributedQuantity(input: {
+  totalQuantity?: number;
+  approvedDistributedQuantity?: number;
+}) {
+  if (input.totalQuantity === undefined || input.approvedDistributedQuantity === undefined) {
+    return 0;
+  }
+
+  return roundQuantity(Math.max(input.approvedDistributedQuantity - input.totalQuantity, 0));
+}
+
+/**
+ * How much the agent order total must grow so customer allocations fit:
+ * total = max(total, distributed + requested). Never lowers the total.
+ */
+export function computeAgentOrderQuantityIncrease(input: {
+  totalQuantity: number;
+  distributedQuantity: number;
+  requestedQuantity: number;
+}) {
+  const increase = roundQuantity(
+    Math.max(input.distributedQuantity + input.requestedQuantity - input.totalQuantity, 0),
+  );
+
+  return { increase, nextTotal: roundQuantity(input.totalQuantity + increase) };
+}
+
+export type AgentOrderQuantityIncreaseLine = {
+  productName: string;
+  unitLabel: string;
+  increase: number;
+  fromQuantity: number;
+  toQuantity: number;
+};
+
+export function formatAgentOrderQuantityIncreaseConfirmation(input: {
+  orderCode: string;
+  increases: AgentOrderQuantityIncreaseLine[];
+  awaitsApproval: boolean;
+}) {
+  const timing = input.awaitsApproval ? " once an admin approves this customer order" : "";
+  const lines = input.increases.map((line) =>
+    `${line.productName} needs ${line.increase} ${line.unitLabel} more than remains on ${input.orderCode}. The agent order will increase from ${line.fromQuantity} ${line.unitLabel} to ${line.toQuantity} ${line.unitLabel}${timing}.`,
+  );
+
+  return [
+    lines.join("\n"),
+    "The agent order commission will be recalculated for the new quantity, replacing any manual commission.",
+    "Increase the agent order and continue?",
+  ].join("\n\n");
+}
+
+function roundQuantity(value: number) {
+  return Math.round((value + Number.EPSILON) * 1000) / 1000;
 }
 
 export function sumPendingCustomerOrderAmount(
@@ -224,6 +316,7 @@ export function buildAttachCustomerProductOptions(input: {
       unitLabel: product.unit_label,
       defaultPrice: product.default_price,
       remainingQuantity: distributionByProductId.get(product.id)?.remainingQuantity ?? 0,
+      totalQuantity: distributionByProductId.get(product.id)?.totalQuantity ?? null,
     }));
 }
 

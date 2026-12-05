@@ -472,4 +472,101 @@ describe("initAgentOrderAttachForm", () => {
     expect(entry.querySelector("[data-customer-entry-total]")).toHaveTextContent("₱1,300.00");
     expect(document.querySelector("[data-agent-order-attach-total]")).toHaveTextContent("₱1,300.00");
   });
+
+  function prepareQuantityIncreaseForm(mode: "immediate" | "approval") {
+    renderAttachForm();
+    const form = document.querySelector<HTMLFormElement>("[data-agent-order-attach-form]")!;
+    form.dataset.agentOrderCode = "Order-7FB1C7";
+    form.dataset.quantityIncreaseMode = mode;
+    const flag = document.createElement("input");
+    flag.type = "hidden";
+    flag.name = "confirmQuantityIncrease";
+    flag.dataset.confirmQuantityIncrease = "";
+    form.append(flag);
+    const productOneOptions = [
+      ...form.querySelectorAll<HTMLOptionElement>("option[value='product-1']"),
+      ...[...form.querySelectorAll<HTMLTemplateElement>("template")].flatMap((template) => [
+        ...template.content.querySelectorAll<HTMLOptionElement>("option[value='product-1']"),
+      ]),
+    ];
+    productOneOptions.forEach((option) => {
+      option.dataset.productRemaining = "3";
+      option.dataset.productTotal = "10";
+      option.dataset.productUnitLabel = "kg";
+    });
+    initAgentOrderAttachForm();
+    return { form, flag };
+  }
+
+  function fillNewCustomer(entry: HTMLElement, quantity: string) {
+    entry.querySelector<HTMLInputElement>("[data-customer-first-name]")!.value = "Maria";
+    entry.querySelector<HTMLInputElement>("[data-customer-last-name]")!.value = "Santos";
+    entry.querySelector<HTMLInputElement>("[data-customer-phone-number]")!.value = "09170000002";
+    entry.querySelector<HTMLTextAreaElement>("[data-customer-address]")!.value = "Quezon City";
+    selectProduct(entry, 0, "product-1");
+    setQuantity(entry, 0, quantity);
+  }
+
+  it("confirms the agent order increase needed by all customer entries together and flags the submit", () => {
+    const { form, flag } = prepareQuantityIncreaseForm("immediate");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fillNewCustomer(firstEntry(), "2");
+    document.querySelector<HTMLButtonElement>("[data-add-customer-entry]")!.click();
+    const entries = document.querySelectorAll<HTMLElement>("[data-customer-entry]");
+    fillNewCustomer(entries[1]!, "2");
+
+    const wasDispatched = form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+
+    expect(wasDispatched).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith([
+      "Chicken Breast needs 1 kg more than remains on Order-7FB1C7. The agent order will increase from 10 kg to 11 kg.",
+      "The agent order commission will be recalculated for the new quantity, replacing any manual commission.",
+      "Increase the agent order and continue?",
+    ].join("\n\n"));
+    expect(flag.value).toBe("true");
+
+    confirm.mockRestore();
+  });
+
+  it("keeps the customer order unsubmitted when the agent order increase is declined", () => {
+    const { form, flag } = prepareQuantityIncreaseForm("immediate");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fillNewCustomer(firstEntry(), "3.2");
+
+    const wasDispatched = form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+
+    expect(wasDispatched).toBe(false);
+    expect(flag.value).toBe("");
+
+    confirm.mockRestore();
+  });
+
+  it("does not ask when the customer order fits the remaining agent quantity", () => {
+    const { form, flag } = prepareQuantityIncreaseForm("immediate");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fillNewCustomer(firstEntry(), "3");
+
+    const wasDispatched = form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+
+    expect(wasDispatched).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(flag.value).toBe("");
+
+    confirm.mockRestore();
+  });
+
+  it("tells agents the increase applies after admin approval", () => {
+    const { form } = prepareQuantityIncreaseForm("approval");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fillNewCustomer(firstEntry(), "3.2");
+
+    form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(
+      "Chicken Breast needs 0.2 kg more than remains on Order-7FB1C7. The agent order will increase from 10 kg to 10.2 kg once an admin approves this customer order.",
+    ));
+
+    confirm.mockRestore();
+  });
 });

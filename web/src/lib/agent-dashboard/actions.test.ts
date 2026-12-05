@@ -176,6 +176,22 @@ describe("parseAgentActionFormData", () => {
     });
   });
 
+  it.each(["-1", "0"])("rejects agent order items with a quantity of %s", (quantity) => {
+    const formData = new FormData();
+    formData.set("action", "create-agent-order");
+    formData.set("orderSubmissionMode", "distribution");
+    formData.set("releaseDate", "2026-07-21");
+    formData.set("releaseTime", "14:30");
+    formData.append("productId", "4f65578f-3f1f-4216-9fc2-013ef06661d1");
+    formData.append("quantity", quantity);
+    formData.append("addDetails", "");
+
+    expect(parseAgentActionFormData(formData, agentUserId, agentId, new Set())).toEqual({
+      success: false,
+      errors: ["Order item quantity must be greater than zero."],
+    });
+  });
+
   it("parses agent received payment records for customer orders", () => {
     const formData = new FormData();
     formData.set("action", "record-agent-payment");
@@ -311,6 +327,7 @@ describe("parseAgentActionFormData", () => {
           },
         ],
         requireApproval: true,
+        confirmQuantityIncrease: false,
       },
     });
   });
@@ -367,6 +384,7 @@ describe("parseAgentActionFormData", () => {
           },
         ],
         requireApproval: true,
+        confirmQuantityIncrease: false,
       },
     });
   });
@@ -412,6 +430,7 @@ describe("parseAgentActionFormData", () => {
           },
         ],
         requireApproval: true,
+        confirmQuantityIncrease: false,
       },
     });
   });
@@ -470,6 +489,7 @@ describe("executeAgentAction", () => {
         },
       ],
       requireApproval: true,
+      confirmQuantityIncrease: true,
     });
 
     expect(agentOrderSelect).toHaveBeenCalledWith("order_status, release_date");
@@ -492,6 +512,71 @@ describe("executeAgentAction", () => {
         releaseTime: "08:30",
       },
       require_approval: true,
+    });
+  });
+
+  it("refuses agent customer orders that exceed the agent order until the pending increase is confirmed", async () => {
+    const rpc = vi.fn(() => Promise.resolve({ data: "49d07a2e-a8bb-4dc9-8df5-8ee5464286fb", error: null }));
+    const db = createAttachGuardSupabase({
+      distributionItems: [{ product_id: guardProductId, partial_quantity: 5 }],
+      customerOrders: [
+        { order_status: "processing", order_item: [{ product_id: guardProductId, partial_quantity: 5 }] },
+      ],
+      rpc,
+    });
+
+    await expect(executeAgentAction(db.client as never, {
+      type: "attach-agent-order-customer",
+      agentOrderId: guardAgentOrderId,
+      entries: [guardEntry("b10bb955-d8b1-4a26-a6e2-928fd33949e1", 0.5)],
+      requireApproval: true,
+      confirmQuantityIncrease: false,
+    })).rejects.toThrow("Confirm the agent order quantity increase before adding this customer order.");
+
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("submits a confirmed agent customer order that increases the agent order after approval", async () => {
+    const rpc = vi.fn(() => Promise.resolve({ data: "49d07a2e-a8bb-4dc9-8df5-8ee5464286fb", error: null }));
+    const db = createAttachGuardSupabase({
+      distributionItems: [{ product_id: guardProductId, partial_quantity: 5 }],
+      customerOrders: [
+        { order_status: "processing", order_item: [{ product_id: guardProductId, partial_quantity: 5 }] },
+      ],
+      rpc,
+    });
+
+    await executeAgentAction(db.client as never, {
+      type: "attach-agent-order-customer",
+      agentOrderId: guardAgentOrderId,
+      entries: [guardEntry("b10bb955-d8b1-4a26-a6e2-928fd33949e1", 0.5)],
+      requireApproval: true,
+      confirmQuantityIncrease: true,
+    });
+
+    expect(rpc).toHaveBeenCalledWith("attach_customer_to_agent_order", expect.objectContaining({
+      require_approval: true,
+    }));
+  });
+
+  it("parses the agent order increase confirmation flag", () => {
+    const formData = new FormData();
+    formData.set("action", "attach-agent-order-customer");
+    formData.set("agentOrderId", guardAgentOrderId);
+    formData.set("confirmQuantityIncrease", "true");
+    formData.set(
+      "attachCustomerEntries",
+      JSON.stringify([
+        {
+          customerId: "b10bb955-d8b1-4a26-a6e2-928fd33949e1",
+          items: [{ productId: guardProductId, quantity: 2, addDetails: null }],
+        },
+      ]),
+    );
+
+    expect(parseAgentActionFormData(formData, agentUserId, agentId, new Set())).toMatchObject({
+      success: true,
+      action: { type: "attach-agent-order-customer", confirmQuantityIncrease: true },
     });
   });
 
@@ -531,6 +616,35 @@ describe("executeAgentAction", () => {
         releaseDate: "2026-07-21",
         releaseTime: "14:30",
       },
+    });
+  });
+
+  it("sends the agent to the new distribution order with a next-step hint", async () => {
+    const rpc = vi.fn(() => Promise.resolve({
+      data: "dc3abf7d-c681-45f4-b39f-487ebe43a9a8",
+      error: null,
+    }));
+
+    const result = await executeAgentAction({ rpc } as never, {
+      type: "create-agent-order",
+      agentId,
+      payload: {
+        mode: "distribution",
+        releaseDate: "2026-07-21",
+        releaseTime: "14:30",
+        items: [
+          {
+            productId: "4f65578f-3f1f-4216-9fc2-013ef06661d1",
+            quantity: 2,
+            addDetails: null,
+          },
+        ],
+      },
+    });
+
+    expect(result).toEqual({
+      statusMessage: "Order submitted. Next: open it and attach customers.",
+      redirectPath: "/agent/orders/multi-customers/dc3abf7d-c681-45f4-b39f-487ebe43a9a8",
     });
   });
 
@@ -749,3 +863,58 @@ describe("executeAgentAction", () => {
     });
   });
 });
+
+function createAttachGuardSupabase(input: {
+  distributionItems: Array<{ product_id: string; partial_quantity: number }>;
+  customerOrders: Array<{ order_status: string; order_item: Array<{ product_id: string; partial_quantity: number }> }>;
+  rpc: ReturnType<typeof vi.fn>;
+}) {
+  const calls: Array<{ table: string; select: string; filters: Array<[string, string, unknown]> }> = [];
+  const query = (table: string, select: string, data: unknown) => {
+    const call = { table, select, filters: [] as Array<[string, string, unknown]> };
+    calls.push(call);
+    const builder = {
+      eq: (column: string, value: unknown) => { call.filters.push(["eq", column, value]); return builder; },
+      in: (column: string, value: unknown) => { call.filters.push(["in", column, value]); return builder; },
+      is: (column: string, value: unknown) => { call.filters.push(["is", column, value]); return builder; },
+      maybeSingle: () => Promise.resolve({ data, error: null }),
+      then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+        Promise.resolve({ data, error: null }).then(resolve, reject),
+    };
+    return builder;
+  };
+
+  return {
+    calls,
+    client: {
+      rpc: input.rpc,
+      from: (table: string) => ({
+        select: (select: string) => {
+          if (table === "order" && select === "order_status, release_date") {
+            return query(table, select, { order_status: "processing", release_date: "2026-07-18T01:30:00.000Z" });
+          }
+          if (table === "order" && select === "payment_status") {
+            return query(table, select, []);
+          }
+          if (table === "order_item" && select === "product_id, partial_quantity") {
+            return query(table, select, input.distributionItems);
+          }
+          if (table === "order" && select === "order_status, order_item(product_id, partial_quantity)") {
+            return query(table, select, input.customerOrders);
+          }
+          throw new Error(`Unexpected select ${table}: ${select}`);
+        },
+      }),
+    },
+  };
+}
+
+const guardProductId = "4f65578f-3f1f-4216-9fc2-013ef06661d1";
+const guardAgentOrderId = "11111111-1111-4111-8111-111111111111";
+
+function guardEntry(customerId: string, quantity: number) {
+  return {
+    customer: { type: "existing" as const, customerId },
+    items: [{ productId: guardProductId, quantity, addDetails: null }],
+  };
+}

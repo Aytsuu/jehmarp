@@ -38,7 +38,9 @@ begin
       'lastName', 'Buyer',
       'phoneNumber', '09170000000',
       'email', 'guest@example.com',
-      'address', 'Temporary public order address'
+      'address', 'Temporary public order address',
+      'releaseDate', '2026-12-18',
+      'releaseTime', '09:30'
     ),
     jsonb_build_array(
       jsonb_build_object(

@@ -17,4 +17,18 @@ describe("calculateOrderItemsTotal", () => {
       { quantity: 4, unitPrice: 25 },
     ])).toBe(100);
   });
+
+  it("ignores rows with a negative quantity so the total never goes below zero", () => {
+    expect(calculateOrderItemsTotal([
+      { quantity: -1, unitPrice: 300 },
+      { quantity: 2, unitPrice: 50 },
+    ])).toBe(100);
+  });
+
+  it("treats a zero quantity as contributing nothing to the total", () => {
+    expect(calculateOrderItemsTotal([
+      { quantity: 0, unitPrice: 300 },
+      { quantity: 1, unitPrice: 75 },
+    ])).toBe(75);
+  });
 });

@@ -97,12 +97,12 @@ const canSubmitOrder =
   (!turnstileRequired || Boolean(turnstileSiteKey));
 
 const orderSuccessMessage = orderEmailStatus === "sent"
-  ? "Your guest order was submitted for review. We sent your customer tracking number to the email address you provided."
+  ? "Your order was submitted for review. We sent your customer tracking number to the email address you provided."
   : orderEmailStatus === "failed"
-    ? "Your guest order was submitted for review, but we could not deliver the tracking email. Please contact our team so we can share your customer tracking number."
+    ? "Your order was submitted for review, but we could not deliver the tracking email. Please contact our team so we can share your customer tracking number."
     : orderEmailStatus === "unavailable"
-      ? "Your guest order was submitted for review. Email delivery is not available right now, so our team will share your customer tracking number with you."
-      : "Your guest order was submitted for review. Our team will share your customer tracking number with you so you can follow your order status.";
+      ? "Your order was submitted for review. Email delivery is not available right now, so our team will share your customer tracking number with you."
+      : "Your order was submitted for review. Our team will share your customer tracking number with you so you can follow your order status.";
 
 const orderErrorMessage =
   orderMessage ?? "Please check the order form and try again.";
@@ -466,6 +466,32 @@ const orderErrorMessage =
           required
           autocomplete="street-address"
           rows="4"></textarea>
+      </div>
+    </fieldset>
+
+    <fieldset class="shop-guest-order-form__panel">
+      <legend>Release</legend>
+      <div class="form-grid form-grid--two-column">
+        <div class="field-row">
+          <label for="releaseDate">Date</label>
+          <input
+            id="releaseDate"
+            name="releaseDate"
+            type="date"
+            required
+            data-shop-release-date
+          />
+        </div>
+        <div class="field-row field-row--time">
+          <label for="releaseTime">Time</label>
+          <input
+            id="releaseTime"
+            name="releaseTime"
+            type="time"
+            required
+            data-shop-release-time
+          />
+        </div>
       </div>
     </fieldset>
 

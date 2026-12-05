@@ -18,6 +18,7 @@ import {
   sendCustomerTrackingNumberEmail,
 } from "@/lib/public-website/customer-tracking-email";
 import { resolveTransactionalEmailFrom } from "@/lib/public-website/transactional-email";
+import { requiredDateTimePartsFromFormData } from "@/lib/datetime";
 
 const customerSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required.").max(100),
@@ -41,6 +42,8 @@ const orderItemSchema = z.object({
 export type GuestOrderPayload = {
   customer: z.infer<typeof customerSchema>;
   items: z.infer<typeof orderItemSchema>[];
+  releaseDate: string;
+  releaseTime: string;
   turnstileToken: string;
 };
 
@@ -79,10 +82,12 @@ export function parseGuestOrderFormData(
     address: formData.get("address"),
   });
   const itemResult = parseOrderItems(formData);
+  const releaseSchedule = parseReleaseSchedule(formData);
   const turnstileToken = String(formData.get("cf-turnstile-response") ?? "").trim();
   const turnstileDisabled = getServerEnv().turnstileDisabled === true;
   const errors = [
     ...(customerResult.success ? [] : flattenZodErrors(customerResult.error)),
+    ...releaseSchedule.errors,
     ...itemResult.errors,
     ...(!turnstileDisabled && turnstileToken === "" ? ["Please complete the verification challenge."] : []),
   ];
@@ -108,6 +113,8 @@ export function parseGuestOrderFormData(
     data: {
       customer: customerResult.data,
       items: itemResult.items,
+      releaseDate: releaseSchedule.date,
+      releaseTime: releaseSchedule.time,
       turnstileToken,
     },
   };
@@ -142,7 +149,11 @@ export async function submitGuestOrder(
 
   try {
     const { data, error } = await supabase.rpc("submit_guest_order", {
-      customer_payload: payload.customer,
+      customer_payload: {
+        ...payload.customer,
+        releaseDate: payload.releaseDate,
+        releaseTime: payload.releaseTime,
+      },
       item_payload: payload.items,
     });
 
@@ -386,6 +397,8 @@ function createGuestOrderFingerprint(payload: GuestOrderPayload): string {
     address: normalizeFingerprintText(payload.customer.address),
     email: normalizeFingerprintText(payload.customer.email ?? ""),
     phoneNumber: normalizePhoneNumber(payload.customer.phoneNumber),
+    releaseDate: payload.releaseDate,
+    releaseTime: payload.releaseTime,
     items: payload.items
       .map((item) => ({
         productId: normalizeFingerprintText(item.productId),
@@ -410,6 +423,19 @@ function normalizeFingerprintText(value: string): string {
 
 function normalizePhoneNumber(value: string): string {
   return value.replace(/\D/g, "");
+}
+
+function parseReleaseSchedule(formData: FormData) {
+  try {
+    const parts = requiredDateTimePartsFromFormData(formData, "releaseDate", "releaseTime");
+    return { date: parts.date, time: parts.time, errors: [] as string[] };
+  } catch (error) {
+    return {
+      date: "",
+      time: "",
+      errors: [error instanceof Error ? error.message : "Release date is required."],
+    };
+  }
 }
 
 function parseOrderItems(formData: FormData) {

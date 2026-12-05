@@ -1,69 +1,8 @@
-function formatCurrencyForClient(value: number) {
-  return new Intl.NumberFormat("en-PH", {
-    style: "currency",
-    currency: "PHP",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
-}
-
-function syncOrderProductQuantityForm(form: HTMLFormElement) {
-  const input = form.querySelector<HTMLInputElement>("[data-order-product-quantity-input]");
-  const saveButton = form.querySelector<HTMLButtonElement>("[data-order-product-quantity-save]");
-  const lineTotal = form
-    .closest(".agent-order-products-modal__item")
-    ?.querySelector<HTMLElement>("[data-order-product-line-total]");
-
-  if (!input || !saveButton) {
-    return;
-  }
-
-  const initialQuantity = Number(input.dataset.initialQuantity ?? 0);
-  const currentQuantity = Number(input.value);
-  const unitPrice = Number(lineTotal?.dataset.unitPrice ?? 0);
-  const hasChange = Number.isFinite(currentQuantity) && currentQuantity !== initialQuantity;
-  const isZero = !Number.isFinite(currentQuantity) || currentQuantity <= 0;
-  const managesSaveState = !form.hasAttribute("data-order-quantity-paid-total");
-
-  if (managesSaveState && !input.disabled) {
-    saveButton.disabled = !hasChange || isZero;
-  }
-
-  if (
-    lineTotal &&
-    Number.isFinite(currentQuantity) &&
-    currentQuantity > 0 &&
-    Number.isFinite(unitPrice)
-  ) {
-    lineTotal.textContent = formatCurrencyForClient(currentQuantity * unitPrice);
-  } else if (lineTotal && Number.isFinite(initialQuantity) && Number.isFinite(unitPrice)) {
-    lineTotal.textContent = formatCurrencyForClient(initialQuantity * unitPrice);
-  }
-}
-
-function initOrderProductQuantityForms(container: ParentNode) {
-  container
-    .querySelectorAll<HTMLFormElement>("[data-order-product-quantity-form]")
-    .forEach((form) => {
-      const input = form.querySelector<HTMLInputElement>("[data-order-product-quantity-input]");
-      if (!input) {
-        return;
-      }
-
-      if (form.dataset.orderProductQuantityUiInitialized !== "true") {
-        form.dataset.orderProductQuantityUiInitialized = "true";
-
-        const sync = () => {
-          syncOrderProductQuantityForm(form);
-        };
-
-        input.addEventListener("input", sync);
-        input.addEventListener("change", sync);
-      }
-
-      syncOrderProductQuantityForm(form);
-    });
-}
+import {
+  confirmAgentOrderQuantityIncrease,
+  optionalDatasetNumber,
+} from "./agent-order-quantity-increase-confirm";
+import { initOrderProductQuantityForms } from "./order-product-quantity-form";
 
 function resetOrderProductAddForm(
   container: HTMLElement,
@@ -109,6 +48,25 @@ function syncOrderProductAddUnitLabel(form: HTMLFormElement) {
   unitLabel.textContent = nextUnitLabel;
 }
 
+/** Customer orders under an agent order: adding a product the agent order carries may grow it. */
+function confirmAddedProductAgentIncrease(form: HTMLFormElement) {
+  if (!form.dataset.agentOrderCode) return true;
+
+  const option = form.querySelector<HTMLSelectElement>("[data-order-product-add-select]")?.selectedOptions[0];
+  const totalQuantity = optionalDatasetNumber(option?.dataset.agentOrderTotal);
+  const quantity = Number(form.querySelector<HTMLInputElement>("[data-order-product-add-quantity]")?.value);
+
+  if (!option || totalQuantity === null || !Number.isFinite(quantity) || quantity <= 0) return true;
+
+  return confirmAgentOrderQuantityIncrease(form, {
+    productName: option.dataset.productName?.trim() || "This product",
+    unitLabel: option.dataset.unitLabel?.trim() || "unit",
+    totalQuantity,
+    distributedQuantity: optionalDatasetNumber(option.dataset.agentOrderDistributed) ?? 0,
+    requestedQuantity: quantity,
+  });
+}
+
 function initOrderProductAddRow(container: HTMLElement) {
   const form = container.querySelector<HTMLFormElement>("[data-order-product-add-form]");
   const panel = container.closest<HTMLElement>("[data-order-products-panel]");
@@ -141,6 +99,12 @@ function initOrderProductAddRow(container: HTMLElement) {
       }
 
       select?.focus();
+    });
+
+    form.addEventListener("submit", (event) => {
+      if (!confirmAddedProductAgentIncrease(form)) {
+        event.preventDefault();
+      }
     });
 
     form.querySelector<HTMLButtonElement>("[data-order-product-add-cancel]")?.addEventListener(
