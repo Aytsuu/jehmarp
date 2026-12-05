@@ -1877,6 +1877,24 @@ describe("executeAdminAction", () => {
     expect(db.agentOrderStatusEq).toHaveBeenCalledWith("order_status", "pending_order");
   });
 
+  it("keeps the approval error generic for the UI and preserves the database cause", async () => {
+    const dbError = {
+      code: "P0001",
+      message: "Invalid distribution order status transition from pending_order to pending_customers.",
+    };
+    const db = createApproveAgentOrderClient();
+    db.agentOrderStatusEq.mockResolvedValueOnce({ error: dbError } as never);
+
+    const failure = await executeAdminAction(db.client as never, {
+      type: "approve-agent-order",
+      agentOrderId: "11111111-1111-4111-8111-111111111111",
+      approvedBy: adminUserId,
+    }, adminUserId).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe("Unable to approve agent order.");
+    expect((failure as Error).cause).toBe(dbError);
+  });
   it("approves pending agent orders with linked customers into processing status", async () => {
     const db = createApproveAgentOrderClient([
       { id: "22222222-2222-4222-8222-222222222222" },
