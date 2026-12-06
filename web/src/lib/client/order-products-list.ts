@@ -101,15 +101,58 @@ function initOrderProductAddRow(container: HTMLElement) {
       select?.focus();
     });
 
+    let confirmationPending = false;
+    let confirmedSubmission = false;
+    let formRevision = 0;
+
     form.addEventListener("submit", (event) => {
-      if (!confirmAddedProductAgentIncrease(form)) {
-        event.preventDefault();
+      if (confirmedSubmission) {
+        confirmedSubmission = false;
+        return;
       }
+      if (confirmationPending) {
+        event.preventDefault();
+        return;
+      }
+
+      const confirmation = confirmAddedProductAgentIncrease(form);
+      if (confirmation === true) return;
+
+      event.preventDefault();
+      confirmationPending = true;
+      const quantity = form.querySelector<HTMLInputElement>("[data-order-product-add-quantity]");
+      const productId = select?.value;
+      const quantityValue = quantity?.value;
+      const submittedRevision = formRevision;
+      const submitter = event.submitter;
+      const flag = form.querySelector<HTMLInputElement>("[data-confirm-quantity-increase]");
+
+      void confirmation.then((confirmed) => {
+        if (!confirmed || !form.isConnected || formRevision !== submittedRevision || select?.value !== productId || quantity?.value !== quantityValue) {
+          if (flag) flag.value = "";
+          return;
+        }
+        confirmedSubmission = true;
+        if (submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement) {
+          form.requestSubmit(submitter);
+        } else {
+          form.requestSubmit();
+        }
+        if (confirmedSubmission && flag) flag.value = "";
+        confirmedSubmission = false;
+      }).catch((error: unknown) => {
+        confirmedSubmission = false;
+        if (flag) flag.value = "";
+        console.error("Unable to confirm agent order quantity increase", error);
+      }).finally(() => {
+        confirmationPending = false;
+      });
     });
 
     form.querySelector<HTMLButtonElement>("[data-order-product-add-cancel]")?.addEventListener(
       "click",
       () => {
+        formRevision += 1;
         resetOrderProductAddForm(container, form, trigger);
       },
     );
