@@ -11,7 +11,7 @@ describe("primaryNavigation", () => {
       { label: "Track Orders", href: "/track" },
       { label: "Business", href: "/business" },
       { label: "Contact", href: "/contact" },
-      { label: "Login", href: "/login" },
+      { label: "Dashboard", href: "/login" },
     ]);
   });
 

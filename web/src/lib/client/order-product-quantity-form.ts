@@ -46,6 +46,8 @@ function initQuantityForm(
     form.querySelector<HTMLElement>("[data-order-product-line-total]");
   // Save is rendered disabled as the "unchanged" default; only a disabled input means read-only.
   const isReadonly = input.disabled;
+  let confirmationPending = false;
+  let confirmedQuantity: string | null = null;
 
   function quantityError() {
     const quantityText = input.value.trim();
@@ -108,9 +110,46 @@ function initQuantityForm(
       return;
     }
 
-    if (!confirmCustomerOrderAgentIncrease(form, Number(input.value))) {
-      event.preventDefault();
+    if (confirmedQuantity === input.value) {
+      confirmedQuantity = null;
+      return;
     }
+    confirmedQuantity = null;
+    if (confirmationPending) {
+      event.preventDefault();
+      return;
+    }
+    const result = confirmCustomerOrderAgentIncrease(form, Number(input.value));
+    if (result === true) return;
+    event.preventDefault();
+    confirmationPending = true;
+    const submittedQuantity = input.value;
+    const submitter = event.submitter;
+    void result.then((confirmed) => {
+      confirmationPending = false;
+      if (!confirmed || input.value !== submittedQuantity || !form.isConnected) {
+        const flag = form.querySelector<HTMLInputElement>("[data-confirm-quantity-increase]");
+        if (flag) flag.value = "";
+        return;
+      }
+      confirmedQuantity = submittedQuantity;
+      if (submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement) {
+        form.requestSubmit(submitter);
+      } else {
+        form.requestSubmit();
+      }
+      if (confirmedQuantity !== null) {
+        confirmedQuantity = null;
+        const flag = form.querySelector<HTMLInputElement>("[data-confirm-quantity-increase]");
+        if (flag) flag.value = "";
+      }
+    }).catch((error: unknown) => {
+      confirmationPending = false;
+      confirmedQuantity = null;
+      const flag = form.querySelector<HTMLInputElement>("[data-confirm-quantity-increase]");
+      if (flag) flag.value = "";
+      console.error("Unable to confirm agent order quantity increase", error);
+    });
   });
 
   refreshValidity();

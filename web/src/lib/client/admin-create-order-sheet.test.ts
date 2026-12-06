@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initAdminCreateOrderSheet } from "./admin-create-order-sheet";
+import { confirmDashboardAction } from "./dashboard-alert-dialog";
+
+vi.mock("./dashboard-alert-dialog", () => ({
+  confirmDashboardAction: vi.fn(),
+}));
 
 function renderCreateOrderForm() {
   document.body.innerHTML = `
@@ -30,6 +35,8 @@ function renderCreateOrderForm() {
         <section data-downpayment-section>
           <input data-downpayment-amount />
         </section>
+        <input type="date" data-release-date />
+        <input type="time" data-release-time />
         <select hidden data-agent-order-type>
           <option value="personal">Personal</option>
           <option value="distribution">Distribution</option>
@@ -102,8 +109,73 @@ describe("initAdminCreateOrderSheet", () => {
   });
 
   afterEach(() => {
+    vi.clearAllMocks();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("asks about the release date and credit limit before resubmitting", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 6, 12));
+    vi.mocked(confirmDashboardAction).mockResolvedValue(true);
+    renderCreateOrderForm();
+    initAdminCreateOrderSheet();
+
+    const form = document.querySelector<HTMLFormElement>("#create-order-form")!;
+    const requestSubmit = vi.spyOn(form, "requestSubmit").mockImplementation(() => {});
+    document.querySelector<HTMLInputElement>("[data-release-date]")!.value = "2026-12-07";
+    document.querySelector<HTMLSelectElement>("[data-order-product-select]")!.value = "product-1";
+    document.querySelector<HTMLInputElement>("input[name='quantity']")!.value = "15";
+
+    const event = new SubmitEvent("submit", { bubbles: true, cancelable: true });
+    form.dispatchEvent(event);
+    await vi.waitFor(() => expect(requestSubmit).toHaveBeenCalledOnce());
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(confirmDashboardAction).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(confirmDashboardAction).mock.calls[0]![0].message).toContain("no downpayment");
+    expect(vi.mocked(confirmDashboardAction).mock.calls[1]![0].message).toContain("Projected balance");
+  });
+
+  it("does not submit when a warning is canceled", async () => {
+    vi.mocked(confirmDashboardAction).mockResolvedValue(false);
+    renderCreateOrderForm();
+    initAdminCreateOrderSheet();
+
+    const form = document.querySelector<HTMLFormElement>("#create-order-form")!;
+    const requestSubmit = vi.spyOn(form, "requestSubmit").mockImplementation(() => {});
+    document.querySelector<HTMLSelectElement>("[data-order-product-select]")!.value = "product-1";
+    document.querySelector<HTMLInputElement>("input[name='quantity']")!.value = "15";
+    const event = new SubmitEvent("submit", { bubbles: true, cancelable: true });
+    form.dispatchEvent(event);
+    await Promise.resolve();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(confirmDashboardAction).toHaveBeenCalledOnce();
+    expect(requestSubmit).not.toHaveBeenCalled();
+  });
+
+  it("does not submit if order details change while awaiting confirmation", async () => {
+    let resolveConfirmation!: (confirmed: boolean) => void;
+    vi.mocked(confirmDashboardAction)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveConfirmation = resolve; }))
+      .mockResolvedValue(true);
+    renderCreateOrderForm();
+    initAdminCreateOrderSheet();
+
+    const form = document.querySelector<HTMLFormElement>("#create-order-form")!;
+    const requestSubmit = vi.spyOn(form, "requestSubmit").mockImplementation(() => {});
+    document.querySelector<HTMLSelectElement>("[data-order-product-select]")!.value = "product-1";
+    const quantity = document.querySelector<HTMLInputElement>("input[name='quantity']")!;
+    quantity.value = "15";
+    form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+    quantity.value = "20";
+    resolveConfirmation(true);
+    await vi.waitFor(() => expect(confirmDashboardAction).toHaveBeenCalledTimes(2));
+
+    expect(requestSubmit).not.toHaveBeenCalled();
+    expect(vi.mocked(confirmDashboardAction).mock.calls[1]![0].message).toContain("order changed");
   });
 
   it("updates the footer total when product and quantity change", () => {

@@ -2,6 +2,7 @@ import { resetFormSubmissionState } from "@/lib/client/form-submission-state";
 import { getOrderCreditLimitWarning } from "@/lib/client/order-credit-limit";
 import { initOrderCustomerPicker, type InitOrderCustomerPickerOptions } from "@/lib/client/order-customer-picker";
 import { calculateOrderItemsTotal } from "@/lib/client/order-total";
+import { confirmDashboardAction } from "./dashboard-alert-dialog";
 
 const defaultNewCustomerCreditLimit = 1000;
 
@@ -12,6 +13,13 @@ function formatCurrencyForClient(value: number) {
     style: "currency",
     currency: "PHP",
   }).format(value);
+}
+
+function getFormSnapshot(form: HTMLFormElement) {
+  return JSON.stringify(Array.from(new FormData(form), ([name, value]) => [
+    name,
+    typeof value === "string" ? value : [value.name, value.size, value.lastModified],
+  ]));
 }
 
 function formatCompactCurrencyForClient(value: number) {
@@ -159,36 +167,44 @@ export function initAdminCreateOrderSheet() {
     });
   }
 
-  function cancelOrderSubmit(event: SubmitEvent) {
-    event.preventDefault();
-    resetFormSubmissionState(orderForm);
-  }
+  let confirming = false;
+  let confirmed = false;
 
-  form.addEventListener("submit", (event) => {
-    const downpaymentAmount = Number(downpaymentAmountInput?.value ?? 0);
-    const releaseDays = daysUntilReleaseDate();
-
-    if (
-      (!Number.isFinite(downpaymentAmount) || downpaymentAmount <= 0) &&
-      releaseDays !== null &&
-      releaseDays >= 1 &&
-      releaseDays <= 2
-    ) {
-      const shouldProceed = window.confirm(
-        "The release date is 1-2 days away and no downpayment has been recorded. Proceed with this order?",
-      );
-
-      if (!shouldProceed) {
-        cancelOrderSubmit(event);
-        return;
-      }
+  form.addEventListener("submit", async (event) => {
+    if (confirmed) {
+      confirmed = false;
+      return;
     }
 
-    const creditLimitWarning = shouldConfirmCreditLimit();
+    if (confirming) {
+      event.preventDefault();
+      return;
+    }
 
-    if (creditLimitWarning) {
-      const shouldProceed = window.confirm(
-        [
+    const downpaymentAmount = Number(downpaymentAmountInput?.value ?? 0);
+    const releaseDays = daysUntilReleaseDate();
+    const creditLimitWarning = shouldConfirmCreditLimit();
+    const needsReleaseConfirmation =
+      (!Number.isFinite(downpaymentAmount) || downpaymentAmount <= 0) &&
+      releaseDays !== null && releaseDays >= 1 && releaseDays <= 2;
+
+    if (!needsReleaseConfirmation && !creditLimitWarning) return;
+
+    event.preventDefault();
+    confirming = true;
+    const submitter = event.submitter;
+    const snapshot = getFormSnapshot(orderForm);
+
+    try {
+      if (needsReleaseConfirmation && !await confirmDashboardAction({
+        title: "Release date approaching",
+        message: "The release date is 1-2 days away and no downpayment has been recorded. Proceed with this order?",
+        confirmLabel: "Proceed",
+      })) return;
+
+      if (creditLimitWarning && !await confirmDashboardAction({
+        title: "Credit limit exceeded",
+        message: [
           "This order will exceed the customer's credit limit.",
           `Current balance: ${formatCompactCurrencyForClient(creditLimitWarning.currentBalance)}.`,
           `New unpaid amount: ${formatCompactCurrencyForClient(creditLimitWarning.addedBalance)}.`,
@@ -196,11 +212,29 @@ export function initAdminCreateOrderSheet() {
           `Credit limit: ${formatCompactCurrencyForClient(creditLimitWarning.creditLimit)}.`,
           "Proceed with this order?",
         ].join("\n"),
-      );
+        confirmLabel: "Proceed",
+      })) return;
 
-      if (!shouldProceed) {
-        cancelOrderSubmit(event);
+      if (!orderForm.isConnected) return;
+      if (getFormSnapshot(orderForm) !== snapshot) {
+        await confirmDashboardAction({
+          title: "Order changed",
+          message: "The order changed while awaiting confirmation. Please review and submit it again.",
+          confirmLabel: "OK",
+        });
+        return;
       }
+
+      confirmed = true;
+      if (submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement) {
+        orderForm.requestSubmit(submitter);
+      } else {
+        orderForm.requestSubmit();
+      }
+    } finally {
+      confirmed = false;
+      confirming = false;
+      if (orderForm.dataset.isSubmitting !== "true") resetFormSubmissionState(orderForm);
     }
   });
 

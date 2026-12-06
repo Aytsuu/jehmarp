@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as dialogs from "./dashboard-alert-dialog";
 
 import { initAgentOrderAttachForm } from "./agent-order-attach-form";
 
@@ -359,7 +360,7 @@ describe("initAgentOrderAttachForm", () => {
 
     initAgentOrderAttachForm();
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(false);
     const entry = firstEntry();
     const form = document.querySelector<HTMLFormElement>("[data-agent-order-attach-form]")!;
     entry.querySelector<HTMLInputElement>("[data-customer-first-name]")!.value = "Maria";
@@ -373,8 +374,8 @@ describe("initAgentOrderAttachForm", () => {
     const wasDispatched = form.dispatchEvent(event);
 
     expect(wasDispatched).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("This customer order will exceed the customer's credit limit."));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Projected balance:"));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("This customer order will exceed the customer's credit limit.") }));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Projected balance:") }));
 
     confirm.mockRestore();
   });
@@ -384,7 +385,7 @@ describe("initAgentOrderAttachForm", () => {
 
     initAgentOrderAttachForm();
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(false);
     const entry = firstEntry();
     const options = entry.querySelector<HTMLElement>("[data-customer-options]")!;
     const search = entry.querySelector<HTMLInputElement>("[data-customer-search]")!;
@@ -398,8 +399,8 @@ describe("initAgentOrderAttachForm", () => {
     const wasDispatched = form.dispatchEvent(event);
 
     expect(wasDispatched).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Current balance:"));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Projected balance:"));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Current balance:") }));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Projected balance:") }));
 
     confirm.mockRestore();
   });
@@ -427,7 +428,7 @@ describe("initAgentOrderAttachForm", () => {
 
     initAgentOrderAttachForm();
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(false);
     const entry = firstEntry();
     const form = document.querySelector<HTMLFormElement>("[data-agent-order-attach-form]")!;
     const option = document.createElement("button");
@@ -507,9 +508,9 @@ describe("initAgentOrderAttachForm", () => {
     setQuantity(entry, 0, quantity);
   }
 
-  it("confirms the agent order increase needed by all customer entries together and flags the submit", () => {
+  it("confirms the agent order increase needed by all customer entries together and flags the submit", async () => {
     const { form, flag } = prepareQuantityIncreaseForm("immediate");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(true);
     fillNewCustomer(firstEntry(), "2");
     document.querySelector<HTMLButtonElement>("[data-add-customer-entry]")!.click();
     const entries = document.querySelectorAll<HTMLElement>("[data-customer-entry]");
@@ -517,13 +518,14 @@ describe("initAgentOrderAttachForm", () => {
 
     const wasDispatched = form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
 
-    expect(wasDispatched).toBe(true);
+    expect(wasDispatched).toBe(false);
+    await vi.waitFor(() => expect(flag.value).toBe("true"));
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm).toHaveBeenCalledWith([
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: [
       "Chicken Breast needs 1 kg more than remains on Order-7FB1C7. The agent order will increase from 10 kg to 11 kg.",
       "The agent order commission will be recalculated for the new quantity, replacing any manual commission.",
       "Increase the agent order and continue?",
-    ].join("\n\n"));
+    ].join("\n\n") }));
     expect(flag.value).toBe("true");
 
     confirm.mockRestore();
@@ -531,7 +533,7 @@ describe("initAgentOrderAttachForm", () => {
 
   it("keeps the customer order unsubmitted when the agent order increase is declined", () => {
     const { form, flag } = prepareQuantityIncreaseForm("immediate");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(false);
     fillNewCustomer(firstEntry(), "3.2");
 
     const wasDispatched = form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
@@ -544,7 +546,7 @@ describe("initAgentOrderAttachForm", () => {
 
   it("does not ask when the customer order fits the remaining agent quantity", () => {
     const { form, flag } = prepareQuantityIncreaseForm("immediate");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(false);
     fillNewCustomer(firstEntry(), "3");
 
     const wasDispatched = form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
@@ -558,14 +560,14 @@ describe("initAgentOrderAttachForm", () => {
 
   it("tells agents the increase applies after admin approval", () => {
     const { form } = prepareQuantityIncreaseForm("approval");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(true);
     fillNewCustomer(firstEntry(), "3.2");
 
     form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(
       "Chicken Breast needs 0.2 kg more than remains on Order-7FB1C7. The agent order will increase from 10 kg to 10.2 kg once an admin approves this customer order.",
-    ));
+    ) }));
 
     confirm.mockRestore();
   });

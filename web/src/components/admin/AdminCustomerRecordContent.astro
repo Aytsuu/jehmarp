@@ -100,6 +100,11 @@ const receivableBarTotal = receivableSegments.reduce(
   0,
 );
 const customerBasePath = `/admin/customers/${customer.id}`;
+const orderStatusLegend = [
+  { label: "Pending", count: orderCounts.pending, color: "#f59e0b" },
+  { label: "Processing", count: orderCounts.processing, color: "#2563eb" },
+  { label: "Closed", count: orderCounts.closed, color: "#16a34a" },
+];
 
 ---
 
@@ -373,20 +378,32 @@ const customerBasePath = `/admin/customers/${customer.id}`;
 
     <article class="customer-record-card">
       <h2 class="customer-record-card__title">Orders</h2>
-      <dl class="customer-record-card__list customer-record-card__list--stats customer-record-card__list--sentence-case">
-        <div class="customer-record-card__field">
-          <dt>Total</dt><dd>{orderCounts.total}</dd>
-        </div>
-        <div class="customer-record-card__field">
-          <dt>Pending</dt><dd>{orderCounts.pending}</dd>
-        </div>
-        <div class="customer-record-card__field">
-          <dt>Processing</dt><dd>{orderCounts.processing}</dd>
-        </div>
-        <div class="customer-record-card__field">
-          <dt>Closed</dt><dd>{orderCounts.closed}</dd>
-        </div>
-      </dl>
+      <div
+        class="agent-order-detail-stat__status-bar"
+        role="img"
+        aria-label={`${orderCounts.pending} pending, ${orderCounts.processing} processing, ${orderCounts.closed} closed`}
+      >
+        {orderStatusLegend.map((segment) => segment.count > 0 && (
+          <span
+            class="agent-order-detail-stat__status-bar-segment"
+            style={`width: ${(segment.count / orderCounts.total) * 100}%; background-color: ${segment.color};`}
+          />
+        ))}
+      </div>
+      <hr class="agent-order-detail-stat__orders-divider" />
+      <ul class="agent-order-detail-stat__status-legend customer-record-card__orders-legend">
+        {orderStatusLegend.map((segment) => (
+          <li class="agent-order-detail-stat__status-legend-item">
+            <span class="agent-order-detail-stat__status-dot" style={`background-color: ${segment.color};`} aria-hidden="true" />
+            <span>{segment.label}</span>
+            <strong class="agent-order-detail-stat__status-count">{segment.count}</strong>
+          </li>
+        ))}
+      </ul>
+      <div class="agent-order-detail-stat__footer">
+        <span>Total:</span>
+        <strong>{orderCounts.total}</strong>
+      </div>
     </article>
   </div>
 
@@ -884,6 +901,10 @@ const customerBasePath = `/admin/customers/${customer.id}`;
     font-size: 0.92rem;
     font-weight: 500;
     color: #374151;
+  }
+
+  .customer-record-card__orders-legend {
+    margin-bottom: 0.9rem;
   }
 
   .customer-record-card__header {

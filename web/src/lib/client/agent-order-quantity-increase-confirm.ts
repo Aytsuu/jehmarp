@@ -2,12 +2,13 @@ import {
   computeAgentOrderQuantityIncrease,
   formatAgentOrderQuantityIncreaseConfirmation,
 } from "@/lib/agent-order-distribution";
+import { confirmDashboardAction } from "./dashboard-alert-dialog";
 
 /**
  * Asks before a customer order quantity grows its agent order past the current total.
  * The form carries data-agent-order-code / data-agent-order-increase-mode and a hidden
  * [data-confirm-quantity-increase] input the server requires before increasing the agent order.
- * Returns false when the admin declines, so the caller can cancel the submit.
+ * Returns a promise when confirmation is needed, or true when it is not.
  */
 export function confirmAgentOrderQuantityIncrease(
   form: HTMLFormElement,
@@ -25,7 +26,10 @@ export function confirmAgentOrderQuantityIncrease(
   const { increase, nextTotal } = computeAgentOrderQuantityIncrease(input);
   if (increase <= 0) return true;
 
-  const confirmed = window.confirm(formatAgentOrderQuantityIncreaseConfirmation({
+  return confirmDashboardAction({
+    title: "Increase agent order quantity?",
+    confirmLabel: "Increase and continue",
+    message: formatAgentOrderQuantityIncreaseConfirmation({
     orderCode: form.dataset.agentOrderCode?.trim() || "the agent order",
     increases: [{
       productName: input.productName,
@@ -35,11 +39,11 @@ export function confirmAgentOrderQuantityIncrease(
       toQuantity: nextTotal,
     }],
     awaitsApproval: form.dataset.agentOrderIncreaseMode === "approval",
-  }));
-
-  if (confirmed && flag) flag.value = "true";
-
-  return confirmed;
+    }),
+  }).then((confirmed) => {
+    if (confirmed && flag) flag.value = "true";
+    return confirmed;
+  });
 }
 
 export function optionalDatasetNumber(value: string | undefined) {

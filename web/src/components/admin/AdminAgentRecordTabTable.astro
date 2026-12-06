@@ -1,5 +1,6 @@
 ---
 import ActionMenu from "@/components/ActionMenu.astro";
+import AlertDialog from "@/components/ui/AlertDialog.astro";
 import DashboardTableActionsHeader from "@/components/dashboard/DashboardTableActionsHeader.astro";
 import DashboardTableBoard from "@/components/dashboard/DashboardTableBoard.astro";
 import DashboardTableEmptyState from "@/components/dashboard/DashboardTableEmptyState.astro";
@@ -413,10 +414,10 @@ const skeletonRows = Array.from({ length: 6 });
                     <td class="dashboard-table__actions-column">
                       {order.can_convert ? (
                         <form
+                          id={`convert-customer-order-${order.id}`}
                           method="post"
                           class="agent-record-table__conversion-form"
                           data-astro-reload
-                          onsubmit="return confirm('Convert this customer order into an agent distribution order?')"
                         >
                           <input
                             type="hidden"
@@ -425,7 +426,12 @@ const skeletonRows = Array.from({ length: 6 });
                           />
                           <input type="hidden" name="orderId" value={order.id} />
                           <input type="hidden" name="returnTo" value={agentBasePath} />
-                          <button type="submit">Convert</button>
+                          <button
+                            type="button"
+                            data-open-alert-dialog="convert-customer-order-dialog"
+                            data-alert-dialog-form={`convert-customer-order-${order.id}`}
+                          >Convert</button>
+                          <button type="submit" hidden>Convert order</button>
                         </form>
                       ) : order.converted_parent_order_id && order.converted_at ? (
                         <ViewButton
@@ -493,6 +499,12 @@ const skeletonRows = Array.from({ length: 6 });
           </table>
         </DashboardTableBoard>
       </template>
+      <AlertDialog
+        id="convert-customer-order-dialog"
+        title="Convert customer order?"
+        description="Convert this customer order into an agent distribution order?"
+        confirmLabel="Convert order"
+      />
     </>
   )
 }

@@ -2,13 +2,17 @@
 #   1. Closes the terminal that is running the stack, including the web dev process
 #   2. supabase stop
 #   3. Frees the web and Supabase ports if anything is still listening
-#   4. Quits Docker Desktop
+#   4. Optionally quits Docker Desktop
 #
 # Run this from a second terminal. The first one stays occupied by npm run stack.
 #
 # Usage from the repo root:
 #   npm run stop
+#   npm run stop:docker
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -QuitDocker
+
+param([switch]$QuitDocker)
 
 $ErrorActionPreference = 'Continue'
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
@@ -276,11 +280,13 @@ if (Get-Command supabase -ErrorAction SilentlyContinue) {
 Write-Host 'Freeing stack ports...'
 Stop-PortOwners -Ports $StackPorts
 
-Stop-DockerDesktop
+if ($QuitDocker) {
+  Stop-DockerDesktop
 
-Write-Host 'Clearing any ports still left open...'
-$script:Processes = @(Get-CimInstance Win32_Process)
-Stop-PortOwners -Ports $StackPorts -IncludeDocker
+  Write-Host 'Clearing any ports still left open...'
+  $script:Processes = @(Get-CimInstance Win32_Process)
+  Stop-PortOwners -Ports $StackPorts -IncludeDocker
+}
 
 $busy = @()
 foreach ($port in $StackPorts) {

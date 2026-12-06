@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as dialogs from "./dashboard-alert-dialog";
 
 import { initOrderProductQuantityForms } from "./order-product-quantity-form";
 
@@ -264,26 +265,26 @@ describe("initOrderProductQuantityForms", () => {
     expect(getSaveButton().disabled).toBe(false);
   });
 
-  it("confirms the agent order increase when a customer order quantity outgrows it", () => {
+  it("confirms the agent order increase when a customer order quantity outgrows it", async () => {
     renderChildOrderProductForm();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(true);
 
     initOrderProductQuantityForms();
     dispatchQuantityInput("7");
     const { event } = submitForm();
 
-    expect(confirm).toHaveBeenCalledWith(
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message:
       "Chicken Breast needs 1 kg more than remains on Order-7FB1C7. The agent order will increase from 6 kg to 7 kg."
         + `\n\n${commissionNotice}\n\nIncrease the agent order and continue?`,
-    );
-    expect(confirmFlag()).toBe("true");
-    expect(event.defaultPrevented).toBe(false);
+    }));
+    await vi.waitFor(() => expect(confirmFlag()).toBe("true"));
+    expect(event.defaultPrevented).toBe(true);
     confirm.mockRestore();
   });
 
   it("keeps the customer order quantity unsaved when the agent order increase is declined", () => {
     renderChildOrderProductForm();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(false);
 
     initOrderProductQuantityForms();
     dispatchQuantityInput("7");
@@ -295,9 +296,28 @@ describe("initOrderProductQuantityForms", () => {
     confirm.mockRestore();
   });
 
+  it("does not reuse a confirmation when the quantity changes while the dialog is open", async () => {
+    renderChildOrderProductForm();
+    let resolveConfirmation!: (confirmed: boolean) => void;
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockReturnValue(new Promise((resolve) => {
+      resolveConfirmation = resolve;
+    }));
+    initOrderProductQuantityForms();
+    const requestSubmit = vi.spyOn(getForm(), "requestSubmit");
+    dispatchQuantityInput("7");
+    submitForm();
+    dispatchQuantityInput("8");
+    resolveConfirmation(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(confirmFlag()).toBe("");
+    expect(requestSubmit).not.toHaveBeenCalled();
+    confirm.mockRestore();
+    requestSubmit.mockRestore();
+  });
+
   it("saves customer order quantities that fit the agent order without asking", () => {
     renderChildOrderProductForm();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(true);
 
     initOrderProductQuantityForms();
     dispatchQuantityInput("5");
@@ -310,15 +330,15 @@ describe("initOrderProductQuantityForms", () => {
 
   it("says a pending customer order increases the agent order once approved", () => {
     renderChildOrderProductForm("approval");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(dialogs, "confirmDashboardAction").mockResolvedValue(true);
 
     initOrderProductQuantityForms();
     dispatchQuantityInput("6.5");
     submitForm();
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(
       "Chicken Breast needs 0.5 kg more than remains on Order-7FB1C7. The agent order will increase from 6 kg to 6.5 kg once an admin approves this customer order.",
-    ));
+    ) }));
     confirm.mockRestore();
   });
 });

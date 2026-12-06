@@ -1,6 +1,7 @@
 import { calculateOrderItemsTotal } from "@/lib/client/order-total";
 import { initOrderCustomerPicker } from "@/lib/client/order-customer-picker";
 import { getOrderCreditLimitWarning, type OrderCreditLimitWarning } from "@/lib/client/order-credit-limit";
+import { confirmDashboardAction } from "./dashboard-alert-dialog";
 import {
   computeAgentOrderQuantityIncrease,
   formatAgentOrderQuantityIncreaseConfirmation,
@@ -534,7 +535,7 @@ export function initAgentOrderAttachForm(root: ParentNode = document) {
       }
     }
 
-    function confirmCreditLimitWarnings() {
+    function creditLimitWarningMessage() {
       const warnings = entryControllers
         .map((controller) => {
           if (controller.picker.getSelection().profile?.type === "agent") {
@@ -545,28 +546,22 @@ export function initAgentOrderAttachForm(root: ParentNode = document) {
         })
         .filter((warning): warning is NonNullable<typeof warning> => warning !== null);
 
-      if (warnings.length === 0) return true;
-
-      return window.confirm(formatCreditLimitConfirmationMessage(warnings));
+      return warnings.length ? formatCreditLimitConfirmationMessage(warnings) : null;
     }
 
-    function confirmAgentOrderQuantityIncrease() {
-      const flag = form.querySelector<HTMLInputElement>("[data-confirm-quantity-increase]");
-      if (flag) flag.value = "";
-
+    function agentOrderQuantityIncreaseMessage() {
       const increases = collectAgentOrderQuantityIncreases(form);
-      if (increases.length === 0) return true;
+      if (increases.length === 0) return null;
 
-      const confirmed = window.confirm(formatAgentOrderQuantityIncreaseConfirmation({
+      return formatAgentOrderQuantityIncreaseConfirmation({
         orderCode: form.dataset.agentOrderCode?.trim() || "this agent order",
         increases,
         awaitsApproval: form.dataset.quantityIncreaseMode === "approval",
-      }));
-
-      if (confirmed && flag) flag.value = "true";
-
-      return confirmed;
+      });
     }
+
+    let confirmationPending = false;
+    let confirmedSubmission = false;
 
     form.addEventListener("invalid", () => {
       revealInvalidFields(form);
@@ -574,11 +569,6 @@ export function initAgentOrderAttachForm(root: ParentNode = document) {
 
     form.addEventListener("submit", (event) => {
       prepareFormForSubmit();
-
-      if (!confirmCreditLimitWarnings() || !confirmAgentOrderQuantityIncrease()) {
-        event.preventDefault();
-        return;
-      }
 
       const serializedEntries = attachEntriesInput?.value.trim() ?? "";
       if (!serializedEntries || serializedEntries === "[]") {
@@ -591,10 +581,62 @@ export function initAgentOrderAttachForm(root: ParentNode = document) {
         const hasValidEntry = parsed.some((entry) => Array.isArray(entry.items) && entry.items.length > 0);
         if (!hasValidEntry) {
           event.preventDefault();
+          return;
         }
       } catch {
         event.preventDefault();
+        return;
       }
+
+      if (confirmedSubmission) {
+        confirmedSubmission = false;
+        return;
+      }
+      const flag = form.querySelector<HTMLInputElement>("[data-confirm-quantity-increase]");
+      if (flag) flag.value = "";
+      if (confirmationPending) {
+        event.preventDefault();
+        return;
+      }
+      const creditWarning = creditLimitWarningMessage();
+      const quantityWarning = agentOrderQuantityIncreaseMessage();
+      if (!creditWarning && !quantityWarning) return;
+
+      event.preventDefault();
+      confirmationPending = true;
+      const snapshot = JSON.stringify(Array.from(new FormData(form).entries()));
+      const submitter = event.submitter;
+      void (async () => {
+        try {
+          if (creditWarning && !await confirmDashboardAction({
+            title: "Credit limit exceeded",
+            message: creditWarning,
+            confirmLabel: "Continue",
+          })) return;
+          if (quantityWarning && !await confirmDashboardAction({
+            title: "Increase agent order quantity?",
+            message: quantityWarning,
+            confirmLabel: "Increase and continue",
+          })) return;
+          prepareFormForSubmit();
+          if (!form.isConnected || snapshot !== JSON.stringify(Array.from(new FormData(form).entries()))) return;
+          if (quantityWarning && flag) flag.value = "true";
+          confirmedSubmission = true;
+          if (submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement) {
+            form.requestSubmit(submitter);
+          } else {
+            form.requestSubmit();
+          }
+          if (confirmedSubmission && flag) flag.value = "";
+          confirmedSubmission = false;
+        } catch (error) {
+          confirmedSubmission = false;
+          if (flag) flag.value = "";
+          console.error("Unable to confirm customer order", error);
+        } finally {
+          confirmationPending = false;
+        }
+      })();
     }, { capture: true });
 
     submitButton?.addEventListener("click", () => {

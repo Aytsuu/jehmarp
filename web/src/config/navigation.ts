@@ -10,7 +10,7 @@ export const primaryNavigation = [
   { label: "Track Orders", href: "/track" },
   { label: "Business", href: "/business" },
   { label: "Contact", href: "/contact" },
-  { label: "Login", href: "/login" },
+  { label: "Dashboard", href: "/login" },
 ] as const satisfies readonly NavigationItem[];
 
 export const publicRoutes = primaryNavigation.slice(0, -1);
